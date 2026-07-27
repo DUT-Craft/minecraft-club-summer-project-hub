@@ -16,7 +16,7 @@ export interface ProjectTag {
 }
 
 // 公开 Tag 树节点（GET /api/project/tags/tree）：驱动投稿 / 编辑 / 项目墙的 Cascader。
-// selectable=false 的节点仅用于分组展示，不能被项目直接选择。
+// 标签树最多两级；selectable=false 仅允许出现在一级分组节点，不能被项目直接选择。
 export interface TagTreeNode extends ProjectTag {
   selectable: boolean;
   sortOrder: number;

@@ -33,7 +33,7 @@
             <span class="toolbar-count">共 {{ tags.length }} 个标签（含已删除 {{ deletedCount }} 个）</span>
           </n-space>
           <p class="toolbar-hint">
-            分组节点（selectable=false）仅用于 Cascader 层级展示，项目不能直接选择；删除标签会解除其全部项目关联并软删除，活跃子节点未清空前不可删除。
+            标签最多分为两级，只有一级标签可以设为分组；删除标签会解除其全部项目关联并软删除，活跃子节点未清空前不可删除。
           </p>
         </n-card>
 
@@ -42,46 +42,12 @@
               :bordered="false"
               :columns="columns"
               :data="tableData"
+              v-model:expanded-row-keys="expandedRowKeys"
               :pagination="false"
               :row-key="(row: TagRow) => row.key"
               :single-line="false"
               size="small"
           >
-            <template #name="{ row }">
-              <span class="tag-name" :style="{ paddingLeft: row.depth * 22 + 'px' }">
-                <span v-if="row.hasChildren" class="tag-branch">▸</span>
-                <strong :class="{ 'is-deleted': row.deleted }">{{ row.name }}</strong>
-                <n-tag v-if="row.deleted" :bordered="false" round size="tiny" type="error">已删除</n-tag>
-                <n-tag v-if="!row.selectable" :bordered="false" round size="tiny" type="warning">分组</n-tag>
-              </span>
-              <p v-if="row.description" class="tag-desc" :style="{ paddingLeft: row.depth * 22 + 'px' }">{{ row.description }}</p>
-            </template>
-            <template #selectable="{ row }">
-              <n-tag :bordered="false" :type="row.selectable ? 'success' : 'default'" round size="small">
-                {{ row.selectable ? "可选" : "分组" }}
-              </n-tag>
-            </template>
-            <template #sortOrder="{ row }">{{ row.sortOrder }}</template>
-            <template #projectCount="{ row }">
-              <n-tag :bordered="false" round size="small">{{ row.projectCount }} 个</n-tag>
-            </template>
-            <template #deleted="{ row }">
-              <n-tag :bordered="false" :type="row.deleted ? 'error' : 'success'" round size="small">
-                {{ row.deleted ? "已删除" : "活跃" }}
-              </n-tag>
-            </template>
-            <template #actions="{ row }">
-              <n-space :size="6" align="center">
-                <n-button :disabled="row.deleted" size="tiny" @click="openCreate(row.id)">加子标签</n-button>
-                <n-button :disabled="row.deleted" size="tiny" type="primary" ghost @click="openEdit(row)">编辑</n-button>
-                <n-popconfirm @positive-click="handleDelete(row)">
-                  <template #trigger>
-                    <n-button :disabled="row.deleted" ghost size="tiny" type="error">删除</n-button>
-                  </template>
-                  {{ deleteConfirmText(row) }}
-                </n-popconfirm>
-              </n-space>
-            </template>
           </n-data-table>
         </n-card>
       </template>
@@ -123,9 +89,9 @@
             <n-tree-select
                 v-model:value="tagForm.parentId"
                 :clearable="true"
-                :default-expand-all="true"
+                :disabled="parentLocked"
                 :options="parentOptions"
-                placeholder="留空为根节点；分组节点会标注（分组）"
+                placeholder="留空为一级标签；选择后为二级标签"
             />
           </n-form-item>
           <div class="form-row">
@@ -157,24 +123,18 @@
 </template>
 
 <script lang="ts" setup>
-import type {FormInst, FormRules} from "naive-ui";
+import type {DataTableColumns, DataTableRowKey, FormInst, FormRules, TreeSelectOption} from "naive-ui";
 import type {AdminSession} from "~/composables/useAdminAuth";
 import type {TagAdminItem, TagSavePayload} from "~/types/projectHub";
+import {h} from "vue";
+import {NButton, NPopconfirm, NSpace, NTag} from "naive-ui";
 
 definePageMeta({layout: false});
 
-// 表格行（在平铺的 TagAdminItem 基础上补 depth / hasChildren，用于缩进式树展示）
+// n-data-table 通过 children 识别树形行并提供原生展开 / 收起控件。
 interface TagRow extends TagAdminItem {
   key: number | string;
-  depth: number;
-  hasChildren: boolean;
-}
-
-// n-tree-select 父标签选项节点
-interface TreeOption {
-  label: string;
-  key: number | string;
-  children?: TreeOption[];
+  children?: TagRow[];
 }
 
 const message = useMessage();
@@ -189,6 +149,7 @@ const isSuperAdmin = computed(() => session.value?.role === "SUPER_ADMIN");
 const tags = ref<TagAdminItem[]>([]);
 const loadingTags = ref(false);
 const keyword = ref("");
+const expandedRowKeys = ref<DataTableRowKey[]>([]);
 
 onMounted(async () => {
   session.value = read();
@@ -205,7 +166,10 @@ onMounted(async () => {
 const loadTags = async () => {
   loadingTags.value = true;
   try {
-    tags.value = await listTagsAdmin();
+    const nextTags = await listTagsAdmin();
+    tags.value = nextTags;
+    const parentIds = new Set(nextTags.map((tag) => tag.parentId).filter((id) => id != null));
+    expandedRowKeys.value = nextTags.filter((tag) => parentIds.has(tag.id)).map((tag) => tag.id);
   } catch (error) {
     message.error(error instanceof Error && error.message ? error.message : "加载标签列表失败");
     tags.value = [];
@@ -228,7 +192,7 @@ const handleLogout = async () => {
 
 const deletedCount = computed(() => tags.value.filter((t) => t.deleted).length);
 
-// 平铺列表 → 缩进树行：根节点 parentId=null，子节点按 (sortOrder, id) 升序挂在父节点下
+// 平铺列表 → n-data-table 树形行：根节点 parentId=null，子节点按 (sortOrder, id) 升序。
 const buildTreeRows = (items: TagAdminItem[]): TagRow[] => {
   const byParent = new Map<number | string | null, TagAdminItem[]>();
   for (const it of items) {
@@ -239,20 +203,16 @@ const buildTreeRows = (items: TagAdminItem[]): TagRow[] => {
   }
   const sortFn = (a: TagAdminItem, b: TagAdminItem) =>
       (a.sortOrder - b.sortOrder) || (Number(a.id) - Number(b.id));
-  const rows: TagRow[] = [];
-  const walk = (parentId: number | string | null, depth: number) => {
-    for (const c of (byParent.get(parentId) ?? []).slice().sort(sortFn)) {
-      rows.push({
-        ...c,
-        key: c.id,
-        depth,
-        hasChildren: (byParent.get(c.id)?.length ?? 0) > 0,
+  const build = (parentId: number | string | null): TagRow[] =>
+      (byParent.get(parentId) ?? []).slice().sort(sortFn).map((tag) => {
+        const children = build(tag.id);
+        return {
+          ...tag,
+          key: tag.id,
+          ...(children.length ? {children} : {}),
+        };
       });
-      walk(c.id, depth + 1);
-    }
-  };
-  walk(null, 0);
-  return rows;
+  return build(null);
 };
 
 // 搜索：按名称命中（忽略大小写）时退化为扁平列表，避免匹配项的父链丢失导致缩进错乱
@@ -263,36 +223,94 @@ const tableData = computed<TagRow[]>(() => {
   }
   return tags.value
       .filter((t) => (t.name ?? "").toLowerCase().includes(kw))
-      .map((t) => ({...t, key: t.id, depth: 0, hasChildren: false}));
+      .map((t) => ({...t, key: t.id}));
 });
 
-const columns = [
-  {title: "标签名", key: "name"},
-  {title: "是否可选", key: "selectable", width: 110},
-  {title: "排序", key: "sortOrder", width: 80},
-  {title: "关联项目", key: "projectCount", width: 110},
-  {title: "状态", key: "deleted", width: 100},
-  {title: "操作", key: "actions", width: 230},
+// n-data-table 的单元格只认 column.render，不识别 #{key} 插槽（naive-ui 2.44 无此能力），
+// 故各列都用 render 函数复刻原 slot 模板的渲染。
+const renderTagNameCell = (row: TagRow) => {
+    const isChild = row.parentId != null;
+    const nameChildren: ReturnType<typeof h>[] = [];
+    nameChildren.push(h("strong", {
+        class: ["tag-label", isChild ? "tag-label--child" : "tag-label--root", row.deleted ? "is-deleted" : undefined],
+    }, row.name));
+    if (row.deleted) {
+        nameChildren.push(h(NTag, {bordered: false, round: true, size: "tiny", type: "error"}, {default: () => "已删除"}));
+    }
+    if (!row.selectable) {
+        nameChildren.push(h(NTag, {bordered: false, round: true, size: "tiny", type: "warning"}, {default: () => "分组"}));
+    }
+    const cell = [h("span", {class: ["tag-name", isChild ? "tag-name--child" : undefined]}, nameChildren)];
+    if (row.description) {
+        cell.push(h("p", {class: ["tag-desc", isChild ? "tag-desc--child" : undefined]}, row.description));
+    }
+    return cell;
+};
+
+// 操作列：加子标签 / 编辑 / 删除（删除走 popconfirm 二次确认）。
+const renderTagActions = (row: TagRow) =>
+    h(
+        NSpace,
+        {size: 6, align: "center"},
+        {
+            default: () => [
+                row.parentId == null ? h(
+                    NButton,
+                    {disabled: row.deleted, size: "tiny", onClick: () => openCreate(row.id)},
+                    {default: () => "加子标签"},
+                ) : null,
+                h(
+                    NButton,
+                    {disabled: row.deleted, size: "tiny", type: "primary", ghost: true, onClick: () => openEdit(row)},
+                    {default: () => "编辑"},
+                ),
+                h(
+                    NPopconfirm,
+                    {onPositiveClick: () => handleDelete(row)},
+                    {
+                        trigger: () =>
+                            h(
+                                NButton,
+                                {disabled: row.deleted, ghost: true, size: "tiny", type: "error"},
+                                {default: () => "删除"},
+                            ),
+                        default: () => deleteConfirmText(row),
+                    },
+                ),
+            ],
+        },
+    );
+
+const columns: DataTableColumns<TagRow> = [
+    {title: "标签名", key: "name", render: renderTagNameCell},
+    {
+        title: "是否可选", key: "selectable", width: 110,
+        render: (row) => h(NTag, {bordered: false, type: row.selectable ? "success" : "default", round: true, size: "small"}, {default: () => (row.selectable ? "可选" : "分组")}),
+    },
+    {title: "排序", key: "sortOrder", width: 80, render: (row) => row.sortOrder},
+    {
+        title: "关联项目", key: "projectCount", width: 110,
+        render: (row) => h(NTag, {bordered: false, round: true, size: "small"}, {default: () => `${row.projectCount} 个`}),
+    },
+    {
+        title: "状态", key: "deleted", width: 100,
+        render: (row) => h(NTag, {bordered: false, type: row.deleted ? "error" : "success", round: true, size: "small"}, {default: () => (row.deleted ? "已删除" : "活跃")}),
+    },
+    {title: "操作", key: "actions", width: 230, render: renderTagActions},
 ];
 
-// 父标签选项：仅活跃节点，编辑时排除自身（避免选自己做父节点；后端仍会兜底防环）
-const buildParentOptions = (items: TagAdminItem[]): TreeOption[] => {
-  const byParent = new Map<number | string | null, TagAdminItem[]>();
-  for (const it of items) {
-    const key = it.parentId ?? null;
-    const arr = byParent.get(key) ?? [];
-    arr.push(it);
-    byParent.set(key, arr);
-  }
+// 只有活跃一级标签能作为父标签，从选择入口阻止创建第三级。
+const buildParentOptions = (items: TagAdminItem[]): TreeSelectOption[] => {
   const sortFn = (a: TagAdminItem, b: TagAdminItem) =>
       (a.sortOrder - b.sortOrder) || (Number(a.id) - Number(b.id));
-  const build = (parentId: number | string | null): TreeOption[] =>
-      (byParent.get(parentId) ?? []).slice().sort(sortFn).map((it) => ({
+  return items
+      .filter((it) => it.parentId == null)
+      .slice()
+      .sort(sortFn)
+      .map((it) => ({
         label: it.name + (it.selectable ? "" : "（分组）"),
         key: it.id,
-        ...(byParent.get(it.id)?.length ? {children: build(it.id)} : {}),
       }));
-  return build(null);
 };
 
 const parentOptions = computed(() =>
@@ -319,9 +337,18 @@ const tagRules: FormRules = {
 
 const formTitle = computed(() => (tagForm.id == null ? "新增标签" : "编辑标签"));
 const editingTag = computed(() => tags.value.find((tag) => tag.id === tagForm.id));
-const selectableLocked = computed(() =>
-    Boolean(editingTag.value?.selectable && editingTag.value.projectCount > 0),
+const parentLocked = computed(() =>
+    Boolean(editingTag.value && tags.value.some((tag) => !tag.deleted && tag.parentId === editingTag.value?.id)),
 );
+const selectableLocked = computed(() =>
+    tagForm.parentId != null || Boolean(editingTag.value?.selectable && editingTag.value.projectCount > 0),
+);
+
+watch(() => tagForm.parentId, (parentId) => {
+  if (parentId != null) {
+    tagForm.selectable = true;
+  }
+});
 
 const resetForm = () => {
   Object.assign(tagForm, {
@@ -335,8 +362,12 @@ const resetForm = () => {
 };
 
 const openCreate = (presetParentId: number | string | null) => {
-  if (presetParentId != null && tags.value.find((tag) => tag.id === presetParentId)?.deleted) {
-    return;
+  if (presetParentId != null) {
+    const parent = tags.value.find((tag) => tag.id === presetParentId);
+    if (!parent || parent.deleted || parent.parentId != null) {
+      message.warning("只有活跃的一级标签可以添加子标签");
+      return;
+    }
   }
   resetForm();
   tagForm.parentId = presetParentId;
@@ -365,7 +396,7 @@ const handleSubmit = async () => {
     return;
   }
   if (selectableLocked.value && !tagForm.selectable) {
-    message.warning("有关联项目的标签不能改为仅分组");
+    message.warning(tagForm.parentId != null ? "二级标签必须可选" : "有关联项目的标签不能改为仅分组");
     tagForm.selectable = true;
     return;
   }
@@ -499,21 +530,54 @@ const handleDelete = async (row: TagRow) => {
   line-height: 1.7;
 }
 
-/* 表格内的标签名单元格：缩进 + 分支符 + 状态标签 */
+/* 表格内的标签名单元格：树形缩进由 n-data-table 负责。 */
 .tag-name {
   display: inline-flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
+  max-width: 100%;
 }
 
-.tag-branch {
-  color: #6b8f32;
+.tag-name--child,
+.tag-desc--child {
+  margin-left: 12px;
+}
+
+.tag-name--child {
+  max-width: calc(100% - 12px);
+}
+
+.tag-label {
+  display: inline-block;
+  max-width: 100%;
+  padding: 3px 8px;
+  border: 1px solid;
+  border-radius: 4px;
   font-weight: 900;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  box-shadow: 2px 2px 0 rgba(90, 58, 33, 0.2);
 }
 
-.tag-name strong.is-deleted {
+.tag-label--root {
+  color: #5a3a21;
+  background: #fff0b8;
+  border-color: #a46d24;
+}
+
+.tag-label--child {
+  color: #31551f;
+  background: #e7f5d7;
+  border-color: #6b8f32;
+}
+
+.tag-label.is-deleted {
   color: #a14a3b;
+  background: #f9e1dc;
+  border-color: #b85b4a;
   text-decoration: line-through;
+  box-shadow: none;
 }
 
 .tag-desc {
