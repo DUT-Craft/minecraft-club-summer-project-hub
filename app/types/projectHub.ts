@@ -1,4 +1,4 @@
-export type ReviewStatus = "pending" | "approved" | "rejected" | "contacted" | "accepted";
+export type ReviewStatus = "pending" | "approved" | "rejected" | "contacted" | "accepted" | "deleted";
 
 export interface RecruitmentNeed {
   id?: string;
@@ -142,12 +142,11 @@ export interface UpdateProjectPayload {
   progress?: number;
 }
 
-// 项目方发布 / 编辑项目动态的请求体（对应后端 ObjectItemUpdateSaveRequest）。
+// 项目方或管理员发布 / 编辑项目动态的请求体（对应后端 ObjectItemUpdateManage*Request）。
 // 发布时 title / content 必填；编辑时空值字段表示不修改对应属性。
+// 动态审核状态只能通过专用审核接口修改，不能夹带在创建或编辑请求中。
 export interface ProjectUpdatePayload {
   title?: string;
   content?: string;
   imageUrl?: string;
-  // 动态状态：项目方发布时前端固定置 APPROVED（立即公开展示），编辑时不传 status 以免误改可见性。
-  status?: string;
 }

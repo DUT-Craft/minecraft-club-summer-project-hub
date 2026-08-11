@@ -3,6 +3,12 @@
     <MinecraftSiteHeader />
 
     <n-config-provider :theme="null" :theme-overrides="themeOverrides">
+      <div v-if="publicDataError" class="wide-shell data-alert">
+        <n-alert :bordered="false" type="error" title="公开数据加载失败">
+          {{ publicDataError }}
+          <n-button size="small" @click="loadPublicData">重新加载</n-button>
+        </n-alert>
+      </div>
       <section class="grid-paper">
         <div class="wide-shell hero-shell">
           <section class="hero-copy">
@@ -108,11 +114,11 @@
             <div class="future-overlay" />
             <div class="future-copy">
               <n-tag class="future-chip" type="warning" size="small">
-                下一步扩展
+                玩法灵感
               </n-tag>
-              <h2>后续可以把每周活动、长期组队和服务器玩法继续接进来</h2>
+              <h2>把还没成形的玩法，先写进想法墙</h2>
               <p>
-                首页先保持入口清楚：看项目、交项目、看想法。等服务器主站功能确定后，可以继续把活动置顶、长期玩法和在线状态做成同一套方块面板。
+                无论是建筑主题、小游戏机制还是联机活动，都可以先提交想法，等更多成员一起补完并发展成暑假项目。
               </p>
               <n-button class="future-button" size="large" @click="navigateTo('/submit#idea')">
                 先提交一个点子
@@ -129,7 +135,8 @@
 
 <script setup lang="ts">
 
-import type {Project} from "~/types/projectHub";
+import type { Project } from "~/types/projectHub";
+import { getHttpErrorMessage } from "~/composables/useHttp";
 
 definePageMeta({
   layout: false,
@@ -139,24 +146,21 @@ definePageMeta({
 // app.vue 是全局暗色主题，这里用局部 n-config-provider 切回浅色，与 mall / submit 等页一致。
 const { themeOverrides } = useMinecraftTheme();
 
-// 数据源对应 openapi.json：
-// - 公开项目列表：GET /api/project/object-items?status=IN_PROGRESS（用于汇总标签和招募岗位）
-// - 公开项目总数：GET /api/project/object-items/count/in-progress
-// - 公开想法总数：GET /api/project/minds/count/approved
-// - openapi 没有评论 / 建议接口，原"公开建议"统计改为"招募岗位"（needMembers.number 合计）
-const { loadPublicProjects, loadApprovedProjectCount, loadApprovedIdeaCount } = useProjectHubApi();
+// 首页项目统计与项目广场使用同一份公开项目目录，避免数字与实际卡片范围不一致。
+const { loadPublicProjects, loadApprovedIdeaCount } = useProjectHubApi();
 
 // 接口层已按状态过滤，这里保存的就是可直接公开展示的数据
 const approvedProjects = ref<Project[]>([]);
 // 公开项目 / 想法总数走专用 count 接口，无需拉全量列表只为取 length
 const approvedProjectCount = ref(0);
 const approvedIdeaCount = ref(0);
+const publicDataError = ref("");
 
 // 首页入口按钮：label 与路由集中维护，避免模板里散落多个 navigateTo
 const heroActions = [
   { label: "浏览项目", to: "/mall", primary: true },
   { label: "投稿项目", to: "/submit", primary: true },
-  { label: "提交想法", to: "/submit", primary: false },
+  { label: "提交想法", to: "/submit#idea", primary: false },
   { label: "查看想法", to: "/ideas", primary: false },
 ];
 
@@ -187,18 +191,25 @@ const portalEntries = [
   },
 ];
 
-onMounted(async () => {
-  // 列表与总数接口互不依赖，并行拉取；任一失败时各自方法内部已降级为空数组 / 0
-  const [projects, projectCount, ideaCount] = await Promise.all([
-    loadPublicProjects(),
-    loadApprovedProjectCount(),
-    loadApprovedIdeaCount(),
-  ]);
+const loadPublicData = async () => {
+  publicDataError.value = "";
+  try {
+    const [projects, ideaCount] = await Promise.all([
+      loadPublicProjects(),
+      loadApprovedIdeaCount(),
+    ]);
+    approvedProjects.value = projects;
+    approvedProjectCount.value = projects.length;
+    approvedIdeaCount.value = ideaCount;
+  } catch (error) {
+    approvedProjects.value = [];
+    approvedProjectCount.value = 0;
+    approvedIdeaCount.value = 0;
+    publicDataError.value = getHttpErrorMessage(error, "公开数据加载失败，请稍后重试");
+  }
+};
 
-  approvedProjects.value = projects;
-  approvedProjectCount.value = projectCount;
-  approvedIdeaCount.value = ideaCount;
-});
+onMounted(loadPublicData);
 
 // 招募岗位 = 所有公开项目 recruitmentNeeds.count 之和（由 needMembers.number 映射）
 const openPositions = computed(() =>

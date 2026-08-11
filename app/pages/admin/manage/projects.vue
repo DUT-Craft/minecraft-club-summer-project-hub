@@ -12,7 +12,7 @@
           <div class="hero-info">
             <p class="eyebrow">Projects · Batch</p>
             <h1>项目管理</h1>
-            <span>批量审核、改状态，或进入单个项目更新</span>
+            <span>{{ isSuperAdmin ? "批量审核、改状态，或进入单个项目更新" : "维护名下已通过审核项目的运营状态与资料" }}</span>
           </div>
           <div class="hero-actions">
             <n-button size="large" @click="navigateTo('/admin/manage')">控制台</n-button>
@@ -38,12 +38,12 @@
               <span class="batch-label">设为</span>
               <n-select
                 v-model:value="targetStatus"
-                :options="targetStatusOptions"
+                :options="availableTargetStatusOptions"
                 size="small"
                 class="target-select"
               />
               <n-button size="small" type="primary" :loading="applying" @click="applyStatusBatch">应用</n-button>
-              <n-popconfirm @positive-click="applyDeleteBatch">
+              <n-popconfirm v-if="isSuperAdmin" @positive-click="applyDeleteBatch">
                 <template #trigger>
                   <n-button size="small" type="error" ghost :loading="deleting">批量删除</n-button>
                 </template>
@@ -65,8 +65,9 @@
           >
             <n-checkbox
               :checked="isChecked(project.id)"
+              :disabled="!canSelectProject(project)"
               class="row-check"
-              @update:checked="toggleOne(project.id)"
+              @update:checked="toggleOne(project)"
             />
             <div class="row-main" @click="goDetail(project.id)">
               <div class="row-head">
@@ -128,10 +129,17 @@ const targetStatusOptions = [
 const message = useMessage();
 const { themeOverrides } = useMinecraftTheme();
 const { read, clear } = useAdminAuth();
-const { listProjectsAdmin, updateProjectStatusBatch, deleteProjectBatch } = useProjectHubApi();
+const { listProjectsAdmin, updateProjectStatusBatch, deleteProjectBatch, adminLogout } = useProjectHubApi();
 
 const loading = ref(true);
 const session = ref<AdminSession | null>(null);
+const isSuperAdmin = computed(() => session.value?.role === "SUPER_ADMIN");
+const editableOperationalStatuses = new Set(["APPROVED", "PREPARING", "RECRUITING", "IN_PROGRESS", "PAUSED"]);
+const availableTargetStatusOptions = computed(() =>
+  isSuperAdmin.value
+    ? targetStatusOptions
+    : targetStatusOptions.filter((option) => option.value !== "REJECTED"),
+);
 
 const projects = ref<Project[]>([]);
 const loadingList = ref(false);
@@ -150,6 +158,7 @@ onMounted(async () => {
     navigateTo("/admin");
     return;
   }
+  if (!isSuperAdmin.value) filter.value = "";
   await load();
 });
 
@@ -175,7 +184,12 @@ const load = async () => {
 
 const isChecked = (id: string) => selectedIds.value.includes(id);
 
-const toggleOne = (id: string) => {
+const canSelectProject = (project: Project) =>
+  isSuperAdmin.value || editableOperationalStatuses.has((project.status || "").toUpperCase());
+
+const toggleOne = (project: Project) => {
+  if (!canSelectProject(project)) return;
+  const id = project.id;
   selectedIds.value = isChecked(id)
     ? selectedIds.value.filter((item) => item !== id)
     : [...selectedIds.value, id];
@@ -205,6 +219,10 @@ const applyStatusBatch = async () => {
 
 // 批量删除：走 DELETE /object-items/batch（只需 ids，不涉及 controlPassword，比改状态更可靠）
 const applyDeleteBatch = async () => {
+  if (!isSuperAdmin.value) {
+    message.warning("只有总管理可以删除项目");
+    return;
+  }
   if (!selectedIds.value.length) {
     return;
   }
@@ -223,11 +241,22 @@ const applyDeleteBatch = async () => {
 
 const goDetail = (id: string) => navigateTo(`/admin/manage/projects/${id}`);
 
-const handleLogout = () => {
-  clear();
-  session.value = null;
-  message.success("已退出管理员控制台");
-  navigateTo("/admin");
+const handleLogout = async () => {
+  let serverLogoutConfirmed = true;
+  try {
+    await adminLogout();
+  } catch {
+    serverLogoutConfirmed = false;
+  } finally {
+    clear();
+    session.value = null;
+  }
+  if (serverLogoutConfirmed) {
+    message.success("已退出管理员控制台");
+  } else {
+    message.warning("本机会话已清除，但服务器注销未确认");
+  }
+  await navigateTo("/admin");
 };
 
 const labelOf = (value: string) => filterOptions.find((opt) => opt.value === value)?.label ?? value;

@@ -136,7 +136,7 @@
                   v-model:value="passwordForm.newPassword"
                   type="password"
                   show-password-on="click"
-                  placeholder="至少 6 位"
+                  placeholder="至少 6 位，最多 72 个 UTF-8 字节"
                 />
               </n-form-item>
               <n-form-item label="确认新密码" path="confirmPassword">
@@ -156,82 +156,10 @@
           </n-card>
         </div>
 
-        <n-card class="applications-panel" :bordered="false">
-          <template #header>
-            <div class="panel-head">
-              <span class="eyebrow">Join Applications</span>
-              <h2>加入申请管理</h2>
-            </div>
-          </template>
-          <template #header-extra>
-            <n-space :size="8" align="center" wrap>
-              <n-select
-                v-model:value="applicationFilter"
-                :options="filterOptions"
-                size="small"
-                class="filter-select"
-              />
-              <n-button size="small" :loading="loadingApplications" @click="loadApplications">
-                {{ applications.length || loadedApplications ? "刷新" : "加载申请" }}
-              </n-button>
-            </n-space>
-          </template>
-
-          <n-empty
-            v-if="!applications.length"
-            description="暂无加入申请，点击右上角「刷新」可重新拉取。"
-          />
-          <div v-else class="application-list">
-            <article
-              v-for="app in applications"
-              :key="app.id"
-              class="application-card"
-            >
-              <div class="application-head">
-                <span class="application-name">{{ app.nickName || "匿名申请人" }}</span>
-                <n-tag :bordered="false" size="small" round :type="applicationTagType(app.status)">
-                  {{ applicationStatusLabel(app.status) }}
-                </n-tag>
-              </div>
-              <dl class="application-meta">
-                <div>
-                  <dt>Minecraft ID</dt>
-                  <dd>{{ app.mcId || "——" }}</dd>
-                </div>
-                <div>
-                  <dt>联系方式</dt>
-                  <dd>{{ app.contact || "——" }}</dd>
-                </div>
-                <div>
-                  <dt>申请时间</dt>
-                  <dd>{{ formatTime(app.createTime) }}</dd>
-                </div>
-                <div v-if="app.skill">
-                  <dt>申请岗位</dt>
-                  <dd>{{ app.skill }}</dd>
-                </div>
-              </dl>
-              <p v-if="app.reason" class="application-reason">{{ app.reason }}</p>
-              <div v-if="(app.status || '').toUpperCase() === 'PENDING'" class="application-actions">
-                <n-button
-                  type="primary"
-                  size="small"
-                  :loading="processingId === app.id"
-                  @click="handleAccept(app)"
-                >
-                  同意
-                </n-button>
-                <n-button
-                  size="small"
-                  :loading="processingId === app.id"
-                  @click="handleReject(app)"
-                >
-                  拒绝
-                </n-button>
-              </div>
-            </article>
-          </div>
-        </n-card>
+        <AdminJoinApplications
+          :project-id="session.project.id"
+          :control-password="session.controlPassword"
+        />
 
         <!-- 动态管理：发布 / 编辑 / 删除项目动态（自带图片上传） -->
         <AdminProjectUpdates
@@ -302,7 +230,7 @@
                 <n-input-number v-model:value="editForm.progress" :min="0" :max="100" class="full-control" />
               </n-form-item>
               <n-form-item label="项目封面">
-                <n-upload :custom-request="handleCoverUpload" :show-file-list="false" accept="image/*">
+                <n-upload :custom-request="handleCoverUpload" :show-file-list="false" accept=".jpg,.jpeg,.png,.gif,.webp,.bmp">
                   <n-button :loading="uploadingCover">{{ uploadingCover ? "上传中..." : "上传封面" }}</n-button>
                 </n-upload>
               </n-form-item>
@@ -402,8 +330,8 @@
 <script setup lang="ts">
 import type {FormInst, FormRules, UploadCustomRequestOptions} from "naive-ui";
 import type {OwnerSession} from "~/composables/useOwnerSession";
-import type {JoinApplicationResponse} from "~/composables/useProjectHubApi";
 import type {RecruitmentNeed} from "~/types/projectHub";
+import {validateProjectControlPassword} from "~/composables/useProjectControlPassword";
 
 
 definePageMeta({
@@ -412,10 +340,6 @@ definePageMeta({
   validate: (to) => /^\d+$/.test(String(to.params.id)),
 });
 
-// 项目方可切换的运营状态：仅这 4 个对外可见；
-// 审核类状态（PENDING/APPROVED/REJECTED/DELETED）由管理员侧推进，不放进编辑选项
-const OPERATIONAL_STATUSES = ["PREPARING", "RECRUITING", "IN_PROGRESS", "PAUSED"] as const;
-
 const route = useRoute();
 const message = useMessage();
 const { themeOverrides } = useMinecraftTheme();
@@ -423,9 +347,6 @@ const { read, clear, updateProject: updateProjectSession, updateControlPassword 
 const {
   updateProject: updateProjectApi,
   changeControlPassword,
-  loadJoinApplications,
-  acceptJoinApplication,
-  rejectJoinApplication,
   verifyProjectOwner,
   deleteProject,
   uploadProjectImage,
@@ -442,8 +363,6 @@ onMounted(() => {
   const current = read();
   if (current && String(current.project.id) === projectId.value) {
     session.value = current;
-    // 会话就绪后自动拉取一次加入申请，免去手动点「加载申请」
-    loadApplications();
   } else if (current && String(current.project.id) !== projectId.value) {
     // 路径 id 与会话不匹配：清掉脏会话，落到「未登录」空态让用户重登
     clear();
@@ -654,7 +573,10 @@ const passwordForm = reactive({
 const passwordRules: FormRules = {
   newPassword: [
     { required: true, message: "请输入新密码", trigger: ["blur", "input"] },
-    { min: 6, message: "密码至少 6 位", trigger: ["blur", "input"] },
+    {
+      validator: (_rule: unknown, value: string) => validateProjectControlPassword(value, "请输入新密码") ?? true,
+      trigger: ["blur", "input"],
+    },
   ],
   confirmPassword: [
     { required: true, message: "请再次输入新密码", trigger: ["blur", "input"] },
@@ -678,9 +600,10 @@ const handleChangePassword = async () => {
   }
   try {
     submittingPassword.value = true;
-    await changeControlPassword(current.project.id, current.controlPassword, passwordForm.newPassword);
+    const newPassword = passwordForm.newPassword.trim();
+    await changeControlPassword(current.project.id, current.controlPassword, newPassword);
     // 后续所有管理操作都要带 controlPassword，必须把会话里的明文同步成新密码
-    updateControlPassword(passwordForm.newPassword);
+    updateControlPassword(newPassword);
     message.success("管理密码已更新");
     passwordForm.newPassword = "";
     passwordForm.confirmPassword = "";
@@ -693,122 +616,6 @@ const handleChangePassword = async () => {
   }
 };
 
-/* ---------- 加入申请管理 ---------- */
-
-const applications = ref<JoinApplicationResponse[]>([]);
-const loadingApplications = ref(false);
-const loadedApplications = ref(false);
-// processingId 标记当前正在 同意/拒绝 的申请，给对应行两个按钮同时置 loading
-const processingId = ref<string | number | null>(null);
-// 默认拉 PENDING（项目方最关心的待处理申请）；用户可切换查看已处理记录
-const applicationFilter = ref<string>("PENDING");
-
-const filterOptions = [
-  { label: "待处理", value: "PENDING" },
-  { label: "已同意", value: "ACCEPTED" },
-  { label: "已联系", value: "CONTACTED" },
-  { label: "已拒绝", value: "REJECTED" },
-  { label: "全部", value: "" },
-];
-
-const loadApplications = async () => {
-  const current = session.value;
-  if (!current) {
-    return;
-  }
-  try {
-    loadingApplications.value = true;
-    const list = await loadJoinApplications(
-      current.project.id,
-      current.controlPassword,
-      applicationFilter.value || undefined,
-    );
-    // 按 createTime 倒序，最新的申请排在最前
-    applications.value = list.sort(
-      (a, b) => Date.parse(b.createTime ?? "") - Date.parse(a.createTime ?? ""),
-    );
-    loadedApplications.value = true;
-  } catch (error) {
-    // 加载失败（如后端尚未实现 GET 申请列表接口）时清空列表，避免展示过期数据
-    message.error(error instanceof Error && error.message
-      ? error.message
-      : "加载申请列表失败，该接口可能尚未上线");
-    applications.value = [];
-  } finally {
-    loadingApplications.value = false;
-  }
-};
-
-// 切换筛选时若已加载过，自动刷新；未加载过不打扰用户
-watch(applicationFilter, () => {
-  if (loadedApplications.value) {
-    loadApplications();
-  }
-});
-
-const reloadAfterProcess = async () => {
-  // 处理完一条后若停留在「待处理」视图，列表里那条应消失；其它视图则刷新状态
-  await loadApplications();
-};
-
-const handleAccept = async (app: JoinApplicationResponse) => {
-  const current = session.value;
-  if (!current || app.id == null) {
-    return;
-  }
-  try {
-    processingId.value = app.id;
-    await acceptJoinApplication(current.project.id, app.id, current.controlPassword);
-    message.success(`已同意 ${app.nickName || "申请人"} 的加入申请`);
-    await reloadAfterProcess();
-  } catch (error) {
-    message.error(error instanceof Error && error.message
-      ? error.message
-      : "操作失败，请稍后再试");
-  } finally {
-    processingId.value = null;
-  }
-};
-
-const handleReject = async (app: JoinApplicationResponse) => {
-  const current = session.value;
-  if (!current || app.id == null) {
-    return;
-  }
-  try {
-    processingId.value = app.id;
-    await rejectJoinApplication(current.project.id, app.id, current.controlPassword);
-    message.success(`已拒绝 ${app.nickName || "申请人"} 的加入申请`);
-    await reloadAfterProcess();
-  } catch (error) {
-    message.error(error instanceof Error && error.message
-      ? error.message
-      : "操作失败，请稍后再试");
-  } finally {
-    processingId.value = null;
-  }
-};
-
-const applicationStatusLabel = (status?: string) => {
-  switch ((status || "").toUpperCase()) {
-    case "PENDING": return "待处理";
-    case "ACCEPTED": return "已同意";
-    case "CONTACTED": return "已联系";
-    case "REJECTED": return "已拒绝";
-    case "DELETED": return "已删除";
-    default: return status || "未知";
-  }
-};
-
-const applicationTagType = (status?: string): "warning" | "success" | "info" | "error" | "default" => {
-  switch ((status || "").toUpperCase()) {
-    case "PENDING": return "warning";
-    case "ACCEPTED": return "success";
-    case "CONTACTED": return "info";
-    case "REJECTED": return "error";
-    default: return "default";
-  }
-};
 </script>
 
 <style scoped>
@@ -826,7 +633,6 @@ const applicationTagType = (status?: string): "warning" | "success" | "info" | "
 
 .manage-hero,
 .manage-panel,
-.applications-panel,
 .empty-state,
 .loading-state {
   width: min(1080px, calc(100% - 28px));
@@ -1065,93 +871,6 @@ const applicationTagType = (status?: string): "warning" | "success" | "info" | "
   margin-bottom: 0;
 }
 
-.filter-select {
-  width: 130px;
-}
-
-/* 加入申请列表 */
-.application-list {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.application-card {
-  position: relative;
-  padding: 14px 16px 14px 20px;
-  border: 2px solid #8b6a3d;
-  border-radius: 10px;
-  background: #fff8df;
-  box-shadow: 0 3px 0 rgba(90, 58, 33, 0.18);
-  overflow: hidden;
-}
-
-.application-card::before {
-  content: "";
-  position: absolute;
-  inset: 0 auto 0 0;
-  width: 5px;
-  background: #6b8f32;
-}
-
-.application-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 8px;
-}
-
-.application-name {
-  font-weight: 900;
-  color: #2d2418;
-  font-size: 16px;
-  word-break: break-word;
-}
-
-.application-meta {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
-  margin: 0 0 8px;
-}
-
-.application-meta div {
-  display: grid;
-  gap: 2px;
-  min-width: 0;
-}
-
-.application-meta dt {
-  color: #795b36;
-  font-weight: 800;
-  font-size: 12px;
-}
-
-.application-meta dd {
-  margin: 0;
-  color: #2d2418;
-  font-weight: 700;
-  word-break: break-word;
-}
-
-.application-reason {
-  margin: 0;
-  padding: 10px 12px;
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.5);
-  color: #4f3924;
-  line-height: 1.7;
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-
-.application-actions {
-  display: flex;
-  gap: 8px;
-  margin-top: 10px;
-}
-
 /* 编辑弹窗内的两列表单 */
 .edit-grid {
   display: grid;
@@ -1217,8 +936,7 @@ const applicationTagType = (status?: string): "warning" | "success" | "info" | "
     grid-template-columns: 1fr;
   }
 
-  .info-list,
-  .application-meta {
+  .info-list {
     grid-template-columns: 1fr;
   }
 

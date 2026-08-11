@@ -190,6 +190,7 @@ const resetForm = reactive({
   newPassword: "",
   confirmPassword: "",
 });
+const ACCOUNT_PASSWORD_MIN_LENGTH = 8;
 let countdownTimer: ReturnType<typeof setInterval> | undefined;
 
 const adminRules: FormRules = {
@@ -209,8 +210,8 @@ const switchMode = (next: LoginMode) => {
   mode.value = next;
 };
 
-// 管理员登录：POST /api/auth/login（openapi.json）→ 拿 token 写入 chat_auth_token cookie
-// （useHttp 后续自动带 Bearer），会话快照会持久保存，随后进入全局管理面板 /admin/manage
+// 管理员登录后把 access token 写入当前标签页的 sessionStorage；refresh token 由后端 HttpOnly Cookie 管理。
+// useHttp 后续自动携带 Bearer，并在访问令牌过期时尝试刷新。
 const handleAdminLogin = async () => {
   try {
     await adminFormRef.value?.validate();
@@ -219,13 +220,14 @@ const handleAdminLogin = async () => {
   }
   try {
     submitting.value = true;
-    const { token, username } = await adminLogin(adminForm.username.trim(), adminForm.password);
+    const { token, username, role } = await adminLogin(adminForm.username.trim(), adminForm.password);
     if (!token) {
       throw new Error("登录响应中未包含 token，请确认后端 /api/auth/login 返回格式");
     }
     writeAdminSession({
       token,
       username,
+      role,
       loginAt: new Date().toISOString(),
     });
     message.success(`欢迎，${username || "管理员"}！正在进入管理面板...`);
@@ -279,8 +281,8 @@ const handleResetPassword = async () => {
     message.warning("请完整填写邮箱、验证码和新密码");
     return;
   }
-  if (resetForm.newPassword.length < 6) {
-    message.warning("新密码至少 6 位");
+  if (resetForm.newPassword.length < ACCOUNT_PASSWORD_MIN_LENGTH) {
+    message.warning(`新密码至少 ${ACCOUNT_PASSWORD_MIN_LENGTH} 位`);
     return;
   }
   if (resetForm.newPassword !== resetForm.confirmPassword) {

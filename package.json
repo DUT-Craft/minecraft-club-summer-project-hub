@@ -13,25 +13,24 @@
   "dependencies": {
     "@bg-dev/nuxt-naiveui": "^2.0.0",
     "@nuxtjs/tailwindcss": "^6.14.0",
-    "@pinia/nuxt": "^0.11.3",
-    "dayjs-nuxt": "^2.1.11",
-    "highlight.js": "^11.11.1",
     "naive-ui": "^2.44.1",
-    "nuxt": "^4.4.8",
+    "nuxt": "^4.5.2",
     "ofetch": "^1.5.1",
-    "pinia": "^3.0.4",
-    "pinia-plugin-persistedstate": "^4.7.1",
     "unplugin-auto-import": "^21.0.0",
     "unplugin-vue-components": "^32.1.0",
-    "vue": "^3.5.35",
-    "vue-router": "^5.1.0"
+    "vue": "^3.5.35"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
     "autoprefixer": "^10.4.20",
-    "postcss": "^8.5.16",
+    "postcss": "^8.5.26",
     "tailwindcss": "^3.4.17",
     "typescript": "^5.7.2",
     "vue-tsc": "^3.3.6"
+  },
+  "overrides": {
+    "minimatch@3": {
+      "brace-expansion": "1.1.18"
+    }
   }
 }

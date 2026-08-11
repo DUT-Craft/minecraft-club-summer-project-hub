@@ -113,7 +113,11 @@
 
           <n-card title="申请加入" :bordered="false">
             <n-empty
-              v-if="!needs.length"
+              v-if="!isRecruiting"
+              description="该项目当前不在招募阶段，暂时无法申请加入。"
+            />
+            <n-empty
+              v-else-if="!needs.length"
               description="该项目暂未公开招工需求，暂时无法申请加入。"
             />
             <n-form
@@ -227,6 +231,19 @@
       </template>
 
       <n-empty
+        v-else-if="loadError"
+        class="empty-space"
+        :description="loadError"
+      >
+        <template #extra>
+          <n-space>
+            <n-button @click="navigateTo('/mall')">返回项目列表</n-button>
+            <n-button type="primary" @click="loadProject">重新加载</n-button>
+          </n-space>
+        </template>
+      </n-empty>
+
+      <n-empty
         v-else
         class="empty-space"
         description="没有找到这个公开项目"
@@ -242,6 +259,7 @@
 
 <script setup lang="ts">
 import type { FormInst, FormRules } from "naive-ui";
+import { getHttpErrorMessage } from "~/composables/useHttp";
 import type { Project, ProjectComment, ProjectUpdate, RecruitmentNeed } from "~/types/projectHub";
 
 
@@ -264,6 +282,7 @@ const loading = ref(true);
 const project = ref<Project | null>(null);
 const updates = ref<ProjectUpdate[]>([]);
 const comments = ref<ProjectComment[]>([]);
+const loadError = ref("");
 const submittingJoin = ref(false);
 const submittingComment = ref(false);
 // 当前访客若恰好是已登录的本项目负责人，展示一个跳转到管理面板的入口
@@ -304,47 +323,50 @@ const { themeOverrides, primaryGreen } = useMinecraftTheme();
 // route.params.id 来自文件名 projects/[id].vue（已在 definePageMeta.validate 限制为纯数字）
 const projectId = computed(() => String(route.params.id));
 
-onMounted(async () => {
+const loadProject = async () => {
+  loading.value = true;
+  loadError.value = "";
   const id = projectId.value;
-  // 三个数据源并行拉取：项目本体（openapi.json 已有）+ 动态 / 评论（api.json 补充）
-  const [found, projectUpdates, projectComments] = await Promise.all([
-    loadProjectById(id),
-    loadProjectUpdates(id),
-    loadProjectComments(id),
-  ]);
+  try {
+    const found = await loadProjectById(id);
+    if (!found || !found.status || HIDDEN_STATUSES.has(found.status.toUpperCase())) {
+      project.value = null;
+      updates.value = [];
+      comments.value = [];
+      ownerCanManage.value = false;
+      return;
+    }
 
-  // 仅在项目处于对外可见状态时展示，否则落到“未找到”空态
-  if (found && found.status && !HIDDEN_STATUSES.has(found.status.toUpperCase())) {
+    const [projectUpdates, projectComments] = await Promise.all([
+      loadProjectUpdates(id),
+      loadProjectComments(id),
+    ]);
+
     project.value = found;
+    updates.value = projectUpdates;
+    comments.value = projectComments;
+    // 命中本项目负责人的会话时，开放管理面板入口（编辑信息 / 改密 / 处理申请）
+    const ownerSession = readOwnerSession();
+    ownerCanManage.value = !!ownerSession && String(ownerSession.project.id) === id;
+  } catch (error) {
+    project.value = null;
+    updates.value = [];
+    comments.value = [];
+    ownerCanManage.value = false;
+    loadError.value = getHttpErrorMessage(error, "项目加载失败，请稍后重试");
+  } finally {
+    loading.value = false;
   }
-  updates.value = projectUpdates;
-  comments.value = projectComments;
-  // 命中本项目负责人的会话时，开放管理面板入口（编辑信息 / 改密 / 处理申请）
-  const ownerSession = readOwnerSession();
-  ownerCanManage.value = !!ownerSession && String(ownerSession.project.id) === id;
-  loading.value = false;
-});
+};
+
+onMounted(loadProject);
 
 // 状态文案走共享映射（useProjectStatus），后端原始英文枚举仍保存在 project.value.status
 const statusLabel = computed(() => formatProjectStatus(project.value?.status));
+const isRecruiting = computed(() => project.value?.status?.toUpperCase() === "RECRUITING");
 
-const needs = computed<RecruitmentNeed[]>(() => {
-  const current = project.value;
-  if (!current) {
-    return [];
-  }
-
-  if (current.recruitmentNeeds?.length) {
-    return current.recruitmentNeeds;
-  }
-
-  return (current.skills ?? []).map((skill, index) => ({
-    id: `${skill}-${index}`,
-    skill,
-    count: index === 0 ? Number(current.neededMembers) || 1 : 1,
-    work: "项目发起者暂未补充具体工作内容。",
-  }));
-});
+const needs = computed<RecruitmentNeed[]>(() => (project.value?.recruitmentNeeds ?? [])
+  .filter((need) => need.skill.trim() && Number(need.count) > 0));
 
 // 招工总名额：把每条 need.count 相加，给卡片头部做一个汇总徽标
 const totalSlots = computed(() =>

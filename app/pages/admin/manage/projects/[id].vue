@@ -90,7 +90,7 @@
 
           <div class="bottom-actions">
             <n-button quaternary @click="navigateTo(`/projects/${projectId}`)">查看公开页</n-button>
-            <n-popconfirm @positive-click="handleDelete">
+            <n-popconfirm v-if="isSuperAdmin" @positive-click="handleDelete">
               <template #trigger>
                 <n-button type="error" ghost>删除项目</n-button>
               </template>
@@ -100,6 +100,8 @@
         </n-card>
 
         <AdminProjectUpdates :project-id="project.id" admin-mode />
+        <AdminJoinApplications :project-id="project.id" admin-mode />
+        <AdminProjectComments :project-id="project.id" admin-mode />
 
         <!-- 编辑项目：管理员可改任意字段，含状态（覆盖全部 8 个状态，含审核态） -->
         <n-modal
@@ -128,8 +130,8 @@
               </n-form-item>
             </div>
 
-            <n-form-item label="状态" path="status">
-              <n-select v-model:value="form.status" :options="statusOptions" placeholder="选择状态" />
+            <n-form-item v-if="canEditStatus" label="状态" path="status">
+              <n-select v-model:value="form.status" :options="availableStatusOptions" placeholder="选择状态" />
             </n-form-item>
 
             <div class="edit-grid">
@@ -137,7 +139,7 @@
                 <n-input-number v-model:value="form.progress" :min="0" :max="100" class="full-control" />
               </n-form-item>
               <n-form-item label="项目封面">
-                <n-upload :custom-request="handleCoverUpload" :show-file-list="false" accept="image/*">
+                <n-upload :custom-request="handleCoverUpload" :show-file-list="false" accept=".jpg,.jpeg,.png,.gif,.webp,.bmp">
                   <n-button :loading="uploadingCover">{{ uploadingCover ? "上传中..." : "上传封面" }}</n-button>
                 </n-upload>
               </n-form-item>
@@ -194,6 +196,16 @@
         </n-modal>
       </template>
 
+      <n-empty v-else-if="loadError" class="empty-state" :description="loadError">
+        <template #extra>
+          <n-space>
+            <n-button @click="navigateTo('/admin/manage/projects')">返回项目列表</n-button>
+            <n-button v-if="loadErrorStatus === 401" type="primary" @click="returnToLogin">重新登录</n-button>
+            <n-button v-else type="primary" @click="loadProject">重新加载</n-button>
+          </n-space>
+        </template>
+      </n-empty>
+
       <n-empty v-else-if="!session" class="empty-state" description="尚未登录管理员账号">
         <template #extra>
           <n-button type="primary" @click="navigateTo('/admin')">前往登录</n-button>
@@ -212,6 +224,7 @@
 <script setup lang="ts">
 import type { FormInst, FormRules, UploadCustomRequestOptions } from "naive-ui";
 import type { AdminSession } from "~/composables/useAdminAuth";
+import { getHttpErrorMessage, getHttpErrorStatus } from "~/composables/useHttp";
 import type { Project } from "~/types/projectHub";
 
 definePageMeta({
@@ -219,7 +232,7 @@ definePageMeta({
   validate: (to) => /^\d+$/.test(String(to.params.id)),
 });
 
-// 管理员可设置内部审核态和四个运营状态；APPROVED 旧值会由后端兼容迁移为 PREPARING。
+// 总管理可设置审核态和运营状态；APPROVED 旧值会由后端兼容迁移为 PREPARING。
 const statusOptions = [
   { label: "待审核", value: "PENDING" },
   { label: "审核未通过", value: "REJECTED" },
@@ -233,14 +246,55 @@ const statusOptions = [
 const route = useRoute();
 const message = useMessage();
 const { themeOverrides } = useMinecraftTheme();
-const { read } = useAdminAuth();
-const { loadProjectById, updateProjectAdmin, deleteProjectBatch, uploadProjectImageAdmin } = useProjectHubApi();
+const { read, clear } = useAdminAuth();
+const { getProjectAdmin, updateProjectAdmin, deleteProjectBatch, uploadProjectImageAdmin } = useProjectHubApi();
 
 const loading = ref(true);
 const session = ref<AdminSession | null>(null);
 const project = ref<Project | null>(null);
+const loadError = ref("");
+const loadErrorStatus = ref<number | null>(null);
+const isSuperAdmin = computed(() => session.value?.role === "SUPER_ADMIN");
+const projectManagerSourceStatuses = new Set(["APPROVED", ...OPERATIONAL_STATUSES]);
+const projectManagerTargetStatuses = new Set<string>(OPERATIONAL_STATUSES);
+const canEditStatus = computed(() =>
+  isSuperAdmin.value || projectManagerSourceStatuses.has((project.value?.status || "").toUpperCase()),
+);
+const availableStatusOptions = computed(() =>
+  isSuperAdmin.value
+    ? statusOptions
+    : statusOptions.filter((option) => projectManagerTargetStatuses.has(option.value)),
+);
 
 const projectId = computed(() => String(route.params.id));
+
+const projectLoadErrorMessage = (error: unknown) => {
+  switch (getHttpErrorStatus(error)) {
+    case 401: return "登录状态已失效，请重新登录";
+    case 403: return "当前账号无权访问这个项目";
+    default: return getHttpErrorMessage(error, "项目加载失败，请稍后重试");
+  }
+};
+
+const loadProject = async () => {
+  loading.value = true;
+  loadError.value = "";
+  loadErrorStatus.value = null;
+  try {
+    project.value = await getProjectAdmin(projectId.value);
+  } catch (error) {
+    project.value = null;
+    loadErrorStatus.value = getHttpErrorStatus(error);
+    loadError.value = projectLoadErrorMessage(error);
+  } finally {
+    loading.value = false;
+  }
+};
+
+const returnToLogin = () => {
+  clear();
+  navigateTo("/admin");
+};
 
 onMounted(async () => {
   session.value = read();
@@ -249,8 +303,7 @@ onMounted(async () => {
     navigateTo("/admin");
     return;
   }
-  project.value = await loadProjectById(projectId.value);
-  loading.value = false;
+  await loadProject();
 });
 
 const needs = computed(() => project.value?.recruitmentNeeds ?? []);
@@ -354,7 +407,7 @@ const handleEditSubmit = async () => {
     const updated = await updateProjectAdmin(projectId.value, {
       title: form.title.trim(),
       type: form.type.trim(),
-      status: form.status,
+      status: canEditStatus.value ? form.status : undefined,
       introduction: form.introduction.trim(),
       description: form.description,
       ownerName: form.ownerName.trim(),
@@ -378,6 +431,10 @@ const handleEditSubmit = async () => {
 };
 
 const handleDelete = async () => {
+  if (!isSuperAdmin.value) {
+    message.warning("只有总管理可以删除项目");
+    return;
+  }
   try {
     await deleteProjectBatch([projectId.value]);
     message.success("项目已删除");

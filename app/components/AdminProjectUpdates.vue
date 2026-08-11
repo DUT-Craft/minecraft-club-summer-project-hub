@@ -41,8 +41,27 @@
         <img v-if="item.imageUrl" :src="item.imageUrl" :alt="item.title" class="update-image" />
         <p v-if="item.content" class="update-content">{{ item.content }}</p>
         <div class="update-actions">
-          <n-button size="small" @click="openEdit(item)">编辑</n-button>
-          <n-popconfirm @positive-click="handleDelete(item)">
+          <template v-if="props.adminMode && item.reviewStatus !== 'deleted'">
+            <n-button
+              v-if="item.reviewStatus !== 'approved'"
+              size="small"
+              type="primary"
+              :loading="moderatingId === item.id"
+              @click="handleModerate(item, 'APPROVED')"
+            >
+              通过
+            </n-button>
+            <n-button
+              v-if="item.reviewStatus !== 'rejected'"
+              size="small"
+              :loading="moderatingId === item.id"
+              @click="handleModerate(item, 'REJECTED')"
+            >
+              拒绝
+            </n-button>
+          </template>
+          <n-button v-if="item.reviewStatus !== 'deleted'" size="small" @click="openEdit(item)">编辑</n-button>
+          <n-popconfirm v-if="item.reviewStatus !== 'deleted'" @positive-click="handleDelete(item)">
             <template #trigger>
               <n-button size="small" quaternary type="error">删除</n-button>
             </template>
@@ -87,7 +106,7 @@
               <n-upload
                 :custom-request="handleUpload"
                 :show-file-list="false"
-                accept="image/*"
+                accept=".jpg,.jpeg,.png,.gif,.webp,.bmp"
               >
                 <n-button :loading="uploadingImage">{{ uploadingImage ? "上传中..." : "上传图片" }}</n-button>
               </n-upload>
@@ -138,11 +157,13 @@ const {
   createProjectUpdateGlobalAdmin,
   updateProjectUpdateGlobalAdmin,
   deleteProjectUpdateGlobalAdmin,
+  moderateProjectUpdateAdmin,
 } = useProjectHubApi();
 
 const updates = ref<ProjectUpdate[]>([]);
 const loading = ref(false);
 const loaded = ref(false);
+const moderatingId = ref<string | null>(null);
 // 默认拉全部，让项目方一眼看到刚发布的 PENDING 与已公开的 APPROVED
 const filter = ref<string>("");
 
@@ -151,6 +172,7 @@ const filterOptions = [
   { label: "待审核", value: "PENDING" },
   { label: "已公开", value: "APPROVED" },
   { label: "未通过", value: "REJECTED" },
+  { label: "已删除", value: "DELETED" },
 ];
 
 const load = async () => {
@@ -277,6 +299,20 @@ const handleDelete = async (item: ProjectUpdate) => {
   }
 };
 
+const handleModerate = async (item: ProjectUpdate, status: "APPROVED" | "REJECTED") => {
+  if (!props.adminMode) return;
+  try {
+    moderatingId.value = item.id;
+    await moderateProjectUpdateAdmin(props.projectId, item.id, status);
+    message.success(status === "APPROVED" ? "动态已通过" : "动态已拒绝");
+    await load();
+  } catch (error) {
+    message.error(error instanceof Error && error.message ? error.message : "审核失败，请稍后再试");
+  } finally {
+    moderatingId.value = null;
+  }
+};
+
 const handleUpload = async ({ file, onFinish, onError }: UploadCustomRequestOptions) => {
   try {
     uploadingImage.value = true;
@@ -311,6 +347,7 @@ const statusLabel = (status?: string) => {
     case "pending": return "待审核";
     case "approved": return "已公开";
     case "rejected": return "未通过";
+    case "deleted": return "已删除";
     default: return status || "未知";
   }
 };
@@ -320,6 +357,7 @@ const statusTagType = (status?: string): "warning" | "success" | "error" | "defa
     case "pending": return "warning";
     case "approved": return "success";
     case "rejected": return "error";
+    case "deleted": return "default";
     default: return "default";
   }
 };

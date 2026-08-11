@@ -71,14 +71,19 @@
 <script setup lang="ts">
 import type { ProjectComment } from "~/types/projectHub";
 
-// 由父级（项目方管理页）传入：项目 ID + 当前会话的控制密码明文
 const props = defineProps<{
   projectId: string | number;
-  controlPassword: string;
+  controlPassword?: string;
+  adminMode?: boolean;
 }>();
 
 const message = useMessage();
-const { loadProjectCommentsAdmin, moderateProjectComment } = useProjectHubApi();
+const {
+  loadProjectCommentsAdmin,
+  loadProjectCommentsGlobalAdmin,
+  moderateProjectComment,
+  moderateProjectCommentAdmin,
+} = useProjectHubApi();
 
 const comments = ref<ProjectComment[]>([]);
 const loading = ref(false);
@@ -98,7 +103,9 @@ const filterOptions = [
 const load = async () => {
   try {
     loading.value = true;
-    const list = await loadProjectCommentsAdmin(props.projectId, props.controlPassword, filter.value || undefined);
+    const list = props.adminMode
+      ? await loadProjectCommentsGlobalAdmin(props.projectId, filter.value || undefined)
+      : await loadProjectCommentsAdmin(props.projectId, props.controlPassword || "", filter.value || undefined);
     comments.value = list;
     loaded.value = true;
   } catch (error) {
@@ -123,7 +130,11 @@ onMounted(() => {
 const handleModerate = async (item: ProjectComment, status: "APPROVED" | "REJECTED" | "DELETED") => {
   try {
     processingId.value = item.id;
-    await moderateProjectComment(props.projectId, item.id, props.controlPassword, status);
+    if (props.adminMode) {
+      await moderateProjectCommentAdmin(props.projectId, item.id, status);
+    } else {
+      await moderateProjectComment(props.projectId, item.id, props.controlPassword || "", status);
+    }
     const action = status === "APPROVED" ? "已通过" : status === "REJECTED" ? "已拒绝" : "已删除";
     message.success(`评论${action}`);
     // 通过/拒绝/删除后该条会离开「待审核」视图，重新加载保持列表与后端一致
@@ -142,6 +153,7 @@ const statusLabel = (status?: string) => {
     case "pending": return "待审核";
     case "approved": return "已公开";
     case "rejected": return "未通过";
+    case "deleted": return "已删除";
     default: return status || "未知";
   }
 };
@@ -151,6 +163,7 @@ const statusTagType = (status?: string): "warning" | "success" | "error" | "defa
     case "pending": return "warning";
     case "approved": return "success";
     case "rejected": return "error";
+    case "deleted": return "default";
     default: return "default";
   }
 };

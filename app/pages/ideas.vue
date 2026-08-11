@@ -14,7 +14,18 @@
         </n-button>
       </n-card>
 
-      <div v-if="ideas.length" class="idea-grid">
+      <n-alert
+        v-if="publicDataError"
+        class="data-alert"
+        :bordered="false"
+        type="error"
+        title="公开想法加载失败"
+      >
+        {{ publicDataError }}
+        <n-button size="small" @click="loadIdeas">重新加载</n-button>
+      </n-alert>
+
+      <div v-if="!publicDataError && ideas.length" class="idea-grid">
         <n-card v-for="idea in ideas" :key="idea.id" class="idea-card" :bordered="false">
           <span class="idea-date">{{ formatDate(idea.createdAt) }}</span>
           <h2 class="idea-title">{{ idea.title }}</h2>
@@ -27,7 +38,7 @@
       </div>
 
       <n-empty
-        v-else
+        v-else-if="!publicDataError"
         class="empty-space"
         description="想法墙还没有公开内容"
       >
@@ -41,6 +52,7 @@
 
 <script setup lang="ts">
 import type { Idea } from "~/types/projectHub";
+import { getHttpErrorMessage } from "~/composables/useHttp";
 
 
 definePageMeta({
@@ -53,16 +65,23 @@ definePageMeta({
 const { loadPublicIdeas, loadApprovedIdeaCount } = useProjectHubApi();
 const ideas = ref<Idea[]>([]);
 const approvedIdeaCount = ref(0);
+const publicDataError = ref("");
 
-onMounted(async () => {
-  // 列表与总数互不依赖，并行拉取；任一失败时各自方法内部已降级为空数组 / 0
-  const [list, count] = await Promise.all([
-    loadPublicIdeas(),
-    loadApprovedIdeaCount(),
-  ]);
-  ideas.value = list;
-  approvedIdeaCount.value = count;
-});
+const loadIdeas = async () => {
+  publicDataError.value = "";
+  try {
+    const [list, count] = await Promise.all([
+      loadPublicIdeas(),
+      loadApprovedIdeaCount(),
+    ]);
+    ideas.value = list;
+    approvedIdeaCount.value = count;
+  } catch (error) {
+    publicDataError.value = getHttpErrorMessage(error, "公开想法加载失败，请稍后重试");
+  }
+};
+
+onMounted(loadIdeas);
 
 // Minecraft 暖色主题（草地绿主色 + 羊皮纸卡片），见 useMinecraftTheme
 const { themeOverrides } = useMinecraftTheme();
@@ -85,7 +104,8 @@ const formatDate = (value: string) => value ? new Date(value).toLocaleDateString
 
 .page-head,
 .idea-grid,
-.empty-space {
+.empty-space,
+.data-alert {
   width: min(1180px, calc(100% - 28px));
   margin: 22px auto 0;
 }

@@ -39,7 +39,7 @@ const menuOptions: MenuOption[] = [
   },
   {
     label: "全部公开项目",
-    key: "/projects",
+    key: "/mall",
   },
   {
     label: "提交项目 / 想法",
@@ -54,8 +54,8 @@ const menuOptions: MenuOption[] = [
 const menuKeys = new Set(menuOptions.map((item) => String(item.key)));
 
 const activeMenuKey = computed(() => {
-  if (route.path.startsWith("/projects")) {
-    return "/projects";
+  if (route.path === "/mall" || route.path.startsWith("/projects/")) {
+    return "/mall";
   }
 
   return menuKeys.has(route.path) ? route.path : "/";

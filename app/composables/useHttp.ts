@@ -1,5 +1,10 @@
 import {createFetch, type FetchOptions} from "ofetch";
 import type {ApiResult} from "~/types/http";
+import {
+    clearAdminSession,
+    readAdminAccessToken,
+    replaceAdminAccessToken,
+} from "./useAdminAuth";
 
 type ParamMode = "query" | "json";
 type QueryParams = Record<string, unknown>;
@@ -14,6 +19,7 @@ export interface HttpRequestOptions<T> extends Omit<FetchOptions<"json">, "baseU
 
 const SUCCESS_CODE = "200";
 const SUCCESS_CODE_ALTERNATE = "0";
+let refreshPromise: Promise<string> | null = null;
 
 function normalizeAuthorization(token?: string | null) {
     const rawToken = token?.trim();
@@ -41,8 +47,62 @@ function getResponseMessage(response: ApiResult<unknown>) {
     return response.message ?? "Request failed";
 }
 
+function assertSuccessfulResponse<T>(response: ApiResult<T>): ApiResult<T> {
+    const responseCode = getResponseCode(response);
+    if (responseCode !== SUCCESS_CODE && responseCode !== SUCCESS_CODE_ALTERNATE) {
+        throw createError({
+            statusCode: Number(responseCode) || 500,
+            statusMessage: getResponseMessage(response),
+            data: response,
+        });
+    }
+    return response;
+}
+
+type HttpErrorLike = {
+    status?: unknown;
+    statusCode?: unknown;
+    statusMessage?: unknown;
+    message?: unknown;
+    data?: unknown;
+    response?: {
+        status?: unknown;
+        _data?: unknown;
+    };
+};
+
+const asRecord = (value: unknown): Record<string, unknown> | null =>
+    value !== null && typeof value === "object" ? value as Record<string, unknown> : null;
+
+export const getHttpErrorStatus = (error: unknown): number | null => {
+    const candidate = asRecord(error) as HttpErrorLike | null;
+    if (!candidate) return null;
+
+    const data = asRecord(candidate.data);
+    const responseData = asRecord(candidate.response?._data);
+    const rawStatus = candidate.statusCode
+        ?? candidate.status
+        ?? candidate.response?.status
+        ?? data?.status
+        ?? responseData?.status;
+    const status = Number(rawStatus);
+    return Number.isFinite(status) && status > 0 ? status : null;
+};
+
+export const getHttpErrorMessage = (error: unknown, fallback = "请求失败") => {
+    const candidate = asRecord(error) as HttpErrorLike | null;
+    if (!candidate) return fallback;
+
+    const data = asRecord(candidate.data);
+    const responseData = asRecord(candidate.response?._data);
+    const message = responseData?.message
+        ?? data?.message
+        ?? candidate.statusMessage
+        ?? candidate.message;
+    return typeof message === "string" && message.trim() ? message : fallback;
+};
+
 export const useHttp = () => {
-    const authToken = useCookie<string | null>("chat_auth_token");
     const runtimeConfig = useRuntimeConfig();
     const apiBase = (runtimeConfig.public.apiBase as string) || "https://api.project.doh.ink/api";
 
@@ -55,6 +115,39 @@ export const useHttp = () => {
             credentials: "include",
         },
     });
+
+    const refreshAdminAccessToken = (): Promise<string> => {
+        if (!refreshPromise) {
+            refreshPromise = (async () => {
+                const response = assertSuccessfulResponse(
+                    await http<ApiResult<Record<string, unknown>>>("/auth/refresh", {
+                        method: "POST",
+                        headers: {Accept: "application/json"},
+                        credentials: "include",
+                    }),
+                );
+                const data = asRecord(response.data);
+                const accessToken = typeof data?.accessToken === "string"
+                    ? data.accessToken.trim()
+                    : "";
+                if (!accessToken || !replaceAdminAccessToken(accessToken)) {
+                    throw new Error("刷新响应中未包含有效访问令牌");
+                }
+                return accessToken;
+            })()
+                .catch(() => {
+                    clearAdminSession();
+                    throw createError({
+                        statusCode: 401,
+                        statusMessage: "登录已过期，请重新登录",
+                    });
+                })
+                .finally(() => {
+                    refreshPromise = null;
+                });
+        }
+        return refreshPromise;
+    };
 
     const requestBase = async <TResponse, TPayload = Record<string, unknown>>(
         url: string,
@@ -69,29 +162,39 @@ export const useHttp = () => {
             ? ((body ?? payload) as JsonBody)
             : undefined;
         const requestHeaders = new Headers(fetchOptions.headers as HeadersInit | undefined);
-        const authorization = normalizeAuthorization(authToken.value);
-        if (authorization && !requestHeaders.has("Authorization")) {
+        const hasExplicitAuthorization = requestHeaders.has("Authorization");
+        const managedToken = hasExplicitAuthorization ? "" : readAdminAccessToken();
+        const authorization = normalizeAuthorization(managedToken);
+        if (authorization) {
             requestHeaders.set("Authorization", authorization);
         }
 
-        const response = await http<ApiResult<TResponse>>(url, {
-            method,
-            ...fetchOptions,
-            query,
-            headers: requestHeaders,
-            body: requestBody,
-        });
-
-        const responseCode = getResponseCode(response);
-        if (responseCode !== SUCCESS_CODE && responseCode !== SUCCESS_CODE_ALTERNATE) {
-            throw createError({
-                statusCode: Number(responseCode) || 500,
-                statusMessage: getResponseMessage(response),
-                data: response,
+        const performRequest = async (headers: Headers) => {
+            const response = await http<ApiResult<TResponse>>(url, {
+                method,
+                ...fetchOptions,
+                query,
+                headers,
+                body: requestBody,
             });
-        }
+            return assertSuccessfulResponse(response);
+        };
 
-        return response;
+        try {
+            return await performRequest(requestHeaders);
+        } catch (error) {
+            if (getHttpErrorStatus(error) !== 401 || !managedToken || typeof window === "undefined") {
+                throw error;
+            }
+
+            const latestToken = readAdminAccessToken();
+            const retryToken = latestToken && latestToken !== managedToken
+                ? latestToken
+                : await refreshAdminAccessToken();
+            const retryHeaders = new Headers(requestHeaders);
+            retryHeaders.set("Authorization", normalizeAuthorization(retryToken));
+            return performRequest(retryHeaders);
+        }
     };
 
     const request = async <TResponse, TPayload = Record<string, unknown>>(

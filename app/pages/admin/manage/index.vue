@@ -12,7 +12,7 @@
           <div class="hero-info">
             <p class="eyebrow">Global Admin</p>
             <h1>管理员控制台</h1>
-            <span>{{ session.username || "管理员" }} · 登录于 {{ formatTime(session.loginAt) }}</span>
+            <span>{{ session.username || "管理员" }} · {{ roleLabel }} · 登录于 {{ formatTime(session.loginAt) }}</span>
           </div>
           <div class="hero-actions">
             <n-button size="large" @click="navigateTo('/')">返回站点</n-button>
@@ -20,7 +20,7 @@
           </div>
         </n-card>
 
-        <div class="entry-grid">
+        <div :class="['entry-grid', { single: !isSuperAdmin }]">
           <n-card class="entry-card" :bordered="false" hoverable>
             <div class="entry-head">
               <span class="eyebrow">Projects</span>
@@ -30,7 +30,7 @@
             <n-button type="primary" size="large" @click="navigateTo('/admin/manage/projects')">进入项目管理</n-button>
           </n-card>
 
-          <n-card class="entry-card" :bordered="false" hoverable>
+          <n-card v-if="isSuperAdmin" class="entry-card" :bordered="false" hoverable>
             <div class="entry-head">
               <span class="eyebrow">Ideas</span>
               <h2>想法管理</h2>
@@ -61,9 +61,12 @@ definePageMeta({
 const message = useMessage();
 const { themeOverrides } = useMinecraftTheme();
 const { read, clear } = useAdminAuth();
+const { adminLogout } = useProjectHubApi();
 
 const loading = ref(true);
 const session = ref<AdminSession | null>(null);
+const isSuperAdmin = computed(() => session.value?.role === "SUPER_ADMIN");
+const roleLabel = computed(() => isSuperAdmin.value ? "总管理" : "项目管理");
 
 // 与项目方管理页一致：onMounted（仅客户端）恢复会话，避免 SSR 阶段误判未登录而重定向
 onMounted(() => {
@@ -76,11 +79,22 @@ onMounted(() => {
 
 const formatTime = (value?: string) => (value ? new Date(value).toLocaleString("zh-CN") : "未记录时间");
 
-const handleLogout = () => {
-  clear();
-  session.value = null;
-  message.success("已退出管理员控制台");
-  navigateTo("/admin");
+const handleLogout = async () => {
+  let serverLogoutConfirmed = true;
+  try {
+    await adminLogout();
+  } catch {
+    serverLogoutConfirmed = false;
+  } finally {
+    clear();
+    session.value = null;
+  }
+  if (serverLogoutConfirmed) {
+    message.success("已退出管理员控制台");
+  } else {
+    message.warning("本机会话已清除，但服务器注销未确认");
+  }
+  await navigateTo("/admin");
 };
 </script>
 
@@ -159,6 +173,10 @@ const handleLogout = () => {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 16px;
+}
+
+.entry-grid.single {
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .entry-head {

@@ -51,7 +51,7 @@
                 <n-upload
                   :custom-request="selectCover"
                   :show-file-list="false"
-                  accept="image/*"
+                  accept=".jpg,.jpeg,.png,.gif,.webp,.bmp"
                 >
                   <n-button>{{ coverFile ? "更换封面" : "选择封面" }}</n-button>
                 </n-upload>
@@ -80,7 +80,7 @@
 
             <div class="needs">
               <div class="needs-head">
-                <strong>招工需求</strong>
+                <strong>招工需求（可选）</strong>
                 <n-button size="small" type="primary" @click="addNeed">添加一条</n-button>
               </div>
               <div v-for="(need, index) in projectForm.recruitmentNeeds" :key="need.id" class="need-row">
@@ -157,6 +157,8 @@
 <script setup lang="ts">
 import type { FormInst, FormRules, UploadCustomRequestOptions } from "naive-ui";
 import type { RecruitmentNeed } from "~/types/projectHub";
+import { assertSupportedImage } from "~/composables/useProjectHubApi";
+import { validateProjectControlPassword } from "~/composables/useProjectControlPassword";
 
 
 definePageMeta({
@@ -214,7 +216,13 @@ const projectRules: FormRules = {
   description: { required: true, message: "请填写项目详细介绍", trigger: ["blur", "input"] },
   ownerMinecraftId: { required: true, message: "请填写 Minecraft ID", trigger: ["blur", "input"] },
   publicContact: { required: true, message: "请填写联系方式", trigger: ["blur", "input"] },
-  ownerPassword: { required: true, message: "请填写管理密码", trigger: ["blur", "input"] },
+  ownerPassword: [
+    { required: true, message: "请填写管理密码", trigger: ["blur", "input"] },
+    {
+      validator: (_rule: unknown, value: string) => validateProjectControlPassword(value) ?? true,
+      trigger: ["blur", "input"],
+    },
+  ],
 };
 
 const ideaRules: FormRules = {
@@ -232,12 +240,14 @@ const addNeed = () => {
 };
 
 const removeNeed = (index: number) => {
-  if (projectForm.recruitmentNeeds.length === 1) {
-    message.warning("至少保留一条招工需求");
-    return;
-  }
-
   projectForm.recruitmentNeeds.splice(index, 1);
+};
+
+const releaseCoverPreview = () => {
+  if (coverPreview.value) {
+    URL.revokeObjectURL(coverPreview.value);
+    coverPreview.value = "";
+  }
 };
 
 const resetProject = () => {
@@ -255,13 +265,20 @@ const resetProject = () => {
     recruitmentNeeds: [newNeed()],
   });
   coverFile.value = null;
-  coverPreview.value = "";
+  releaseCoverPreview();
 };
 
 const selectCover = ({ file, onFinish, onError }: UploadCustomRequestOptions) => {
   const raw = file.file;
-  if (!raw || !raw.type.startsWith("image/")) {
+  if (!raw) {
     message.error("请选择图片文件");
+    onError();
+    return;
+  }
+  try {
+    assertSupportedImage(raw);
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : "Unsupported image format");
     onError();
     return;
   }
@@ -270,6 +287,7 @@ const selectCover = ({ file, onFinish, onError }: UploadCustomRequestOptions) =>
     onError();
     return;
   }
+  releaseCoverPreview();
   coverFile.value = raw;
   coverPreview.value = URL.createObjectURL(raw);
   onFinish();
@@ -277,7 +295,7 @@ const selectCover = ({ file, onFinish, onError }: UploadCustomRequestOptions) =>
 
 const parseTags = (text: string): string[] =>
   text
-    .split(",")
+    .split(/[,，]/)
     .map((tag) => tag.trim())
     .filter(Boolean);
 
@@ -289,6 +307,7 @@ const handleSubmitProject = async () => {
   }
   try {
     submitting.value = true;
+    const ownerPassword = projectForm.ownerPassword.trim();
     let created = await submitProject({
       title: projectForm.title,
       type: projectForm.type,
@@ -298,17 +317,17 @@ const handleSubmitProject = async () => {
       ownerMinecraftId: projectForm.ownerMinecraftId,
       description: projectForm.description,
       publicContact: projectForm.publicContact,
-      ownerPassword: projectForm.ownerPassword,
+      ownerPassword,
       recruitmentNeeds: projectForm.recruitmentNeeds.map((need) => ({
         ...need,
         count: Number(need.count) || 1,
-      })),
+      })).filter((need) => need.skill.trim()),
       progress: projectForm.progress,
     });
     if (coverFile.value && created.id) {
       try {
-        const coverUrl = await uploadProjectImage(created.id, projectForm.ownerPassword, coverFile.value);
-        created = await updateProject(created.id, projectForm.ownerPassword, { coverImageUrl: coverUrl });
+        const coverUrl = await uploadProjectImage(created.id, ownerPassword, coverFile.value);
+        created = await updateProject(created.id, ownerPassword, { coverImageUrl: coverUrl });
       } catch (error) {
         message.warning(error instanceof Error
           ? `项目已提交，但封面上传失败：${error.message}`
@@ -319,7 +338,7 @@ const handleSubmitProject = async () => {
     // 返回的项目信息存到 useLastSubmission，带到 /submit/success 做一次性展示
     writeSubmission({
       project: created,
-      ownerPassword: projectForm.ownerPassword,
+      ownerPassword,
       submittedAt: new Date().toISOString(),
     });
     resetProject();
@@ -369,6 +388,8 @@ onMounted(() => {
     mode.value = "idea";
   }
 });
+
+onBeforeUnmount(releaseCoverPreview);
 </script>
 
 <style scoped>

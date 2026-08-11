@@ -108,6 +108,16 @@
         </n-modal>
       </template>
 
+      <n-empty v-else-if="loadError" class="empty-state" :description="loadError">
+        <template #extra>
+          <n-space>
+            <n-button @click="navigateTo('/admin/manage/ideas')">返回想法列表</n-button>
+            <n-button v-if="loadErrorStatus === 401" type="primary" @click="returnToLogin">重新登录</n-button>
+            <n-button v-else type="primary" @click="loadIdea">重新加载</n-button>
+          </n-space>
+        </template>
+      </n-empty>
+
       <n-empty v-else-if="!session" class="empty-state" description="尚未登录管理员账号">
         <template #extra>
           <n-button type="primary" @click="navigateTo('/admin')">前往登录</n-button>
@@ -126,6 +136,7 @@
 <script setup lang="ts">
 import type { FormInst, FormRules } from "naive-ui";
 import type { AdminSession } from "~/composables/useAdminAuth";
+import { getHttpErrorMessage, getHttpErrorStatus } from "~/composables/useHttp";
 import type { Idea } from "~/types/projectHub";
 
 definePageMeta({
@@ -143,14 +154,44 @@ const statusOptions = [
 const route = useRoute();
 const message = useMessage();
 const { themeOverrides } = useMinecraftTheme();
-const { read } = useAdminAuth();
+const { read, clear } = useAdminAuth();
 const { getIdeaAdmin, updateIdeaAdmin, deleteIdeaBatch } = useProjectHubApi();
 
 const loading = ref(true);
 const session = ref<AdminSession | null>(null);
 const idea = ref<Idea | null>(null);
+const loadError = ref("");
+const loadErrorStatus = ref<number | null>(null);
 
 const ideaId = computed(() => String(route.params.id));
+
+const ideaLoadErrorMessage = (error: unknown) => {
+  switch (getHttpErrorStatus(error)) {
+    case 401: return "登录状态已失效，请重新登录";
+    case 403: return "当前账号无权访问这条想法";
+    default: return getHttpErrorMessage(error, "想法加载失败，请稍后重试");
+  }
+};
+
+const loadIdea = async () => {
+  loading.value = true;
+  loadError.value = "";
+  loadErrorStatus.value = null;
+  try {
+    idea.value = await getIdeaAdmin(ideaId.value);
+  } catch (error) {
+    idea.value = null;
+    loadErrorStatus.value = getHttpErrorStatus(error);
+    loadError.value = ideaLoadErrorMessage(error);
+  } finally {
+    loading.value = false;
+  }
+};
+
+const returnToLogin = () => {
+  clear();
+  navigateTo("/admin");
+};
 
 onMounted(async () => {
   session.value = read();
@@ -159,8 +200,13 @@ onMounted(async () => {
     navigateTo("/admin");
     return;
   }
-  idea.value = await getIdeaAdmin(ideaId.value);
-  loading.value = false;
+  if (session.value.role !== "SUPER_ADMIN") {
+    loading.value = false;
+    message.warning("只有总管理可以进入想法管理");
+    navigateTo("/admin/manage");
+    return;
+  }
+  await loadIdea();
 });
 
 const formatTime = (value?: string) => (value ? new Date(value).toLocaleString("zh-CN") : "未记录时间");
@@ -170,6 +216,7 @@ const ideaStatusLabel = (status?: string) => {
     case "pending": return "待审核";
     case "approved": return "审核通过";
     case "rejected": return "审核未通过";
+    case "deleted": return "已删除";
     default: return status || "未知";
   }
 };
@@ -179,6 +226,7 @@ const statusTagType = (status?: string): "warning" | "success" | "error" | "defa
     case "pending": return "warning";
     case "approved": return "success";
     case "rejected": return "error";
+    case "deleted": return "default";
     default: return "default";
   }
 };
@@ -256,6 +304,7 @@ const ideaStatusToEnum = (status?: string): string => {
     case "pending": return "PENDING";
     case "approved": return "APPROVED";
     case "rejected": return "REJECTED";
+    case "deleted": return "DELETED";
     default: return "PENDING";
   }
 };

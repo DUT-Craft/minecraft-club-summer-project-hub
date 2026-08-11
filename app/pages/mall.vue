@@ -11,6 +11,17 @@
         <n-button size="large" type="primary" @click="navigateTo('/submit')">投稿项目</n-button>
       </n-card>
 
+      <n-alert
+        v-if="publicDataError"
+        class="data-alert"
+        :bordered="false"
+        type="error"
+        title="公开项目加载失败"
+      >
+        {{ publicDataError }}
+        <n-button size="small" @click="loadProjects">重新加载</n-button>
+      </n-alert>
+
       <section class="filters">
         <n-input v-model:value="keyword" placeholder="搜索标题、介绍、类型、状态、负责人或技能" clearable />
         <n-select v-model:value="typeFilter" :options="typeSelectOptions" />
@@ -18,12 +29,12 @@
         <n-select v-model:value="skillFilter" :options="skillSelectOptions" />
       </section>
 
-      <section v-if="filteredProjects.length" class="project-grid">
+      <section v-if="!publicDataError && filteredProjects.length" class="project-grid">
         <ProjectHubCard v-for="project in filteredProjects" :key="project.id" :project="project" />
       </section>
 
       <n-empty
-        v-else
+        v-else-if="!publicDataError"
         class="empty-space"
         description="暂时没有匹配的公开项目"
       >
@@ -37,6 +48,7 @@
 
 <script setup lang="ts">
 import type { Project } from "~/types/projectHub";
+import { getHttpErrorMessage } from "~/composables/useHttp";
 
 
 definePageMeta({
@@ -47,15 +59,23 @@ definePageMeta({
 // （接口在 useProjectHubApi 内并行请求四个运营状态，并兼容旧 APPROVED 数据）
 const { loadPublicProjectCatalog } = useProjectHubApi();
 const projects = ref<Project[]>([]);
+const publicDataError = ref("");
 
 const keyword = ref("");
 const typeFilter = ref("");
 const statusFilter = ref("");
 const skillFilter = ref("");
 
-onMounted(async () => {
-  projects.value = await loadPublicProjectCatalog();
-});
+const loadProjects = async () => {
+  publicDataError.value = "";
+  try {
+    projects.value = await loadPublicProjectCatalog();
+  } catch (error) {
+    publicDataError.value = getHttpErrorMessage(error, "公开项目加载失败，请稍后重试");
+  }
+};
+
+onMounted(loadProjects);
 
 const projectSkills = (project: Project) => {
   const needSkills = project.recruitmentNeeds?.map((item) => item.skill).filter(Boolean) ?? [];
@@ -123,7 +143,8 @@ const { themeOverrides } = useMinecraftTheme();
 .page-head,
 .filters,
 .project-grid,
-.empty-space {
+.empty-space,
+.data-alert {
   width: min(1180px, calc(100% - 28px));
   margin: 22px auto 0;
 }

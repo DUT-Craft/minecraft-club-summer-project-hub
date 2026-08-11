@@ -5,8 +5,8 @@ export interface OwnerSession {
   // 管理页直接展示，避免重复请求公开接口（公开接口还会过滤掉非 APPROVED 的项目）。
   project: Project;
   // 项目控制密码明文。后端 /api/admin/project/object-items/{id}/verify 只做一次性校验、不签发 token，
-  // 后续所有 /api/admin/project/... 管理操作（修改 / 删除 / 改密 / 处理申请）都要求请求体带上
-  // controlPassword，所以前端必须在会话里留存明文。仅在当前标签页存活，关闭即清除（见 STORAGE_KEY）。
+  // 后续所有 /api/admin/project/... 管理操作仍需再次校验 controlPassword（请求体或专用请求头），
+  // 所以前端必须在会话里留存明文。仅在当前标签页存活，关闭即清除（见 STORAGE_KEY）。
   controlPassword: string;
   // 登录时间，方便管理页展示「登录于 xx」与做超时提示
   loginAt: string;
@@ -56,8 +56,8 @@ export const useOwnerSession = () => {
     if (!current) {
       return;
     }
-    const next: OwnerSession = { ...current, project };
-    write(next);
+    current.project = project;
+    write(current);
   };
 
   // 仅替换 controlPassword 字段（修改管理密码成功后回写新密码明文，
@@ -67,7 +67,8 @@ export const useOwnerSession = () => {
     if (!current) {
       return;
     }
-    write({ ...current, controlPassword });
+    current.controlPassword = controlPassword;
+    write(current);
   };
 
   const clear = () => {

@@ -105,7 +105,7 @@ const targetStatusOptions = [
 const message = useMessage();
 const { themeOverrides } = useMinecraftTheme();
 const { read, clear } = useAdminAuth();
-const { listIdeasAdmin, updateIdeaStatusBatch, deleteIdeaBatch } = useProjectHubApi();
+const { listIdeasAdmin, updateIdeaStatusBatch, deleteIdeaBatch, adminLogout } = useProjectHubApi();
 
 const loading = ref(true);
 const session = ref<AdminSession | null>(null);
@@ -124,6 +124,11 @@ onMounted(async () => {
   loading.value = false;
   if (!session.value) {
     navigateTo("/admin");
+    return;
+  }
+  if (session.value.role !== "SUPER_ADMIN") {
+    message.warning("只有总管理可以进入想法管理");
+    navigateTo("/admin/manage");
     return;
   }
   await load();
@@ -196,11 +201,22 @@ const applyDeleteBatch = async () => {
 
 const goDetail = (id: string) => navigateTo(`/admin/manage/ideas/${id}`);
 
-const handleLogout = () => {
-  clear();
-  session.value = null;
-  message.success("已退出管理员控制台");
-  navigateTo("/admin");
+const handleLogout = async () => {
+  let serverLogoutConfirmed = true;
+  try {
+    await adminLogout();
+  } catch {
+    serverLogoutConfirmed = false;
+  } finally {
+    clear();
+    session.value = null;
+  }
+  if (serverLogoutConfirmed) {
+    message.success("已退出管理员控制台");
+  } else {
+    message.warning("本机会话已清除，但服务器注销未确认");
+  }
+  await navigateTo("/admin");
 };
 
 const labelOf = (value: string) => filterOptions.find((opt) => opt.value === value)?.label ?? value;
@@ -211,6 +227,7 @@ const ideaStatusLabel = (status?: string) => {
     case "pending": return "待审核";
     case "approved": return "审核通过";
     case "rejected": return "审核未通过";
+    case "deleted": return "已删除";
     default: return status || "未知";
   }
 };
@@ -220,6 +237,7 @@ const statusTagType = (status?: string): "warning" | "success" | "error" | "defa
     case "pending": return "warning";
     case "approved": return "success";
     case "rejected": return "error";
+    case "deleted": return "default";
     default: return "default";
   }
 };

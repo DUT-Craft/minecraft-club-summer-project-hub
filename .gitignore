@@ -25,5 +25,7 @@ pnpm-debug.log*
 /.idea/
 tmp
 
+/没用/
+
 .vercel
 .env*

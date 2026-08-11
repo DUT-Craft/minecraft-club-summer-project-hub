@@ -1,12 +1,14 @@
 // 全局管理员会话。与项目方（useOwnerSession，按项目 + controlPassword）不同：
 // 管理员用账号密码登录拿到 token，可管理全部项目 / 想法，没有单项目限制。
 //
-// token 写入 chat_auth_token cookie：useHttp 会自动把它作为 Bearer 头带上，
-// 这样所有走 useHttp 的管理端请求都自动鉴权，无需每个调用手动传 token。
-// 会话快照另存 localStorage，站内跳转、刷新和重新打开页面都能恢复管理页状态。
+// access token 只保存在当前标签页的 sessionStorage，useHttp 按请求读取并写入 Bearer 头。
+// 后端刷新令牌使用 HttpOnly Cookie；不再把 access token 长期写进 localStorage 或 JS Cookie。
+export type AdminRole = "SUPER_ADMIN" | "PROJECT_MANAGER";
+
 export interface AdminSession {
   token: string;
   username: string;
+  role: AdminRole;
   loginAt: string;
 }
 
@@ -17,56 +19,100 @@ const TOKEN_COOKIE = "chat_auth_token";
 const pending = ref<AdminSession | null>(null);
 
 const isClient = () => typeof window !== "undefined";
+const isAdminRole = (value: unknown): value is AdminRole =>
+  value === "SUPER_ADMIN" || value === "PROJECT_MANAGER";
+
+const normalizeSession = (value: unknown): AdminSession | null => {
+  if (!value || typeof value !== "object") return null;
+  const record = value as Record<string, unknown>;
+  if (
+    typeof record.token !== "string"
+    || !record.token.trim()
+    || typeof record.username !== "string"
+    || typeof record.loginAt !== "string"
+    || !isAdminRole(record.role)
+  ) {
+    return null;
+  }
+  return {
+    token: record.token,
+    username: record.username,
+    role: record.role,
+    loginAt: record.loginAt,
+  };
+};
+
+const readStoredSession = (): AdminSession | null => {
+  if (!isClient()) return null;
+  const raw = sessionStorage.getItem(STORAGE_KEY);
+  if (!raw) return null;
+  try {
+    const session = normalizeSession(JSON.parse(raw));
+    if (!session) sessionStorage.removeItem(STORAGE_KEY);
+    return session;
+  } catch {
+    sessionStorage.removeItem(STORAGE_KEY);
+    return null;
+  }
+};
+
+const persistSession = (session: AdminSession) => {
+  pending.value = session;
+  if (isClient()) {
+    localStorage.removeItem(STORAGE_KEY);
+    sessionStorage.setItem(STORAGE_KEY, JSON.stringify(session));
+  }
+};
+
+export const replaceAdminAccessToken = (token: string): boolean => {
+  const normalizedToken = token.trim();
+  const current = pending.value ?? readStoredSession();
+  if (!normalizedToken || !current) return false;
+
+  persistSession({ ...current, token: normalizedToken });
+  return true;
+};
+
+export const clearAdminSession = () => {
+  pending.value = null;
+  if (isClient()) {
+    localStorage.removeItem(STORAGE_KEY);
+    sessionStorage.removeItem(STORAGE_KEY);
+  }
+};
+
+export const readAdminAccessToken = (): string => {
+  if (!pending.value) {
+    pending.value = readStoredSession();
+  }
+  return pending.value?.token?.trim() ?? "";
+};
 
 export const useAdminAuth = () => {
-  // 与 useHttp 读取的同一个 cookie：写它即等于给所有 useHttp 请求装上 Bearer token
-  const tokenCookie = useCookie<string | null>(TOKEN_COOKIE, {
-    maxAge: 60 * 60 * 24 * 7,
-    sameSite: "lax",
-    path: "/",
-  });
+  // 清理旧版本写入的 JS Cookie；新的 access token 不再进入 Cookie。
+  const legacyTokenCookie = useCookie<string | null>(TOKEN_COOKIE, { path: "/" });
 
   const write = (session: AdminSession) => {
-    pending.value = session;
-    tokenCookie.value = session.token;
-    if (isClient()) {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(session));
-      sessionStorage.removeItem(STORAGE_KEY);
-    }
+    persistSession(session);
+    legacyTokenCookie.value = null;
   };
 
   const read = (): AdminSession | null => {
     if (pending.value) {
       return pending.value;
     }
-    if (isClient()) {
-      const raw = localStorage.getItem(STORAGE_KEY) || sessionStorage.getItem(STORAGE_KEY);
-      if (raw) {
-        try {
-          const parsed = JSON.parse(raw) as AdminSession;
-          pending.value = parsed;
-          // 刷新后 sessionStorage 还在但 cookie 可能过期：若 cookie 缺失则用 session 里的 token 补回，
-          // 否则后续 useHttp 请求会因无 token 被后端判为未登录
-          if (!tokenCookie.value && parsed.token) {
-            tokenCookie.value = parsed.token;
-          }
-          return parsed;
-        } catch {
-          localStorage.removeItem(STORAGE_KEY);
-          sessionStorage.removeItem(STORAGE_KEY);
-        }
-      }
+    const stored = readStoredSession();
+    if (stored) {
+      persistSession(stored);
+      legacyTokenCookie.value = null;
+      return stored;
     }
     return null;
   };
 
   const clear = () => {
-    pending.value = null;
-    tokenCookie.value = null;
-    if (isClient()) {
-      localStorage.removeItem(STORAGE_KEY);
-      sessionStorage.removeItem(STORAGE_KEY);
-    }
+    clearAdminSession();
+    legacyTokenCookie.value = null;
   };
 
   return { write, read, clear };

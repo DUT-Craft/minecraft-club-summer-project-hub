@@ -65,7 +65,7 @@ onMounted(() => read());
 const refreshOne = async (item: AnonymousSubmissionRecord, quiet = false) => {
   const key = `${item.kind}:${item.id}`;
   try {
-    refreshingKey.value = key;
+    if (!quiet) refreshingKey.value = key;
     if (item.kind === "idea") {
       const result = await loadTrackedIdea(item.id, item.trackingToken);
       update(item.kind, item.id, {
@@ -81,23 +81,39 @@ const refreshOne = async (item: AnonymousSubmissionRecord, quiet = false) => {
       });
     }
     if (!quiet) message.success("状态已更新");
+    return true;
   } catch (error) {
     if (!quiet) message.error(error instanceof Error ? error.message : "状态查询失败");
+    return false;
   } finally {
-    refreshingKey.value = "";
+    if (!quiet) refreshingKey.value = "";
   }
 };
 
 const refreshAll = async () => {
   refreshingAll.value = true;
-  await Promise.all(items.value.map((item) => refreshOne(item, true)));
-  refreshingAll.value = false;
-  message.success("已完成状态同步");
+  try {
+    const results = await Promise.all(items.value.map((item) => refreshOne(item, true)));
+    const failed = results.filter((result) => !result).length;
+    if (failed === 0) {
+      message.success("已完成状态同步");
+    } else if (failed === results.length) {
+      message.error("状态同步失败，请稍后重试");
+    } else {
+      message.warning(`${results.length - failed} 条已更新，${failed} 条失败`);
+    }
+  } finally {
+    refreshingAll.value = false;
+  }
 };
 
 const copyToken = async (token: string) => {
-  await navigator.clipboard.writeText(token);
-  message.success("追踪码已复制");
+  try {
+    await navigator.clipboard.writeText(token);
+    message.success("追踪码已复制");
+  } catch {
+    message.error("复制失败，请手动选中追踪码复制");
+  }
 };
 
 const statusLabel = (status?: string) => {
