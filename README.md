@@ -92,4 +92,4 @@ npx vue-tsc --noEmit
 npm audit --omit=dev
 ```
 
-不要提交 `.env`、`.env.local`、`node_modules/`、`.nuxt/`、`.output/`、`data/`、测试截图或日志。后端生产配置、数据库迁移和账号安全要求见后端仓库的 README。
+不要提交 `.env`、`.env.local`、`node_modules/`、`.nuxt/`、`.output/`、`data/`、临时测试截图或本地运行日志。`INTEGRATION_TEST_LOG.md` 是项目保留的测试记录。后端生产配置、数据库迁移和账号安全要求见后端仓库的 README。
