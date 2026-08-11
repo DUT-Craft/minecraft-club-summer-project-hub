@@ -12,6 +12,12 @@
 
 前端只负责页面和后端 API 调用，项目数据、审核状态、账号和文件均由 `NekoProjectBackend` 提供，不使用本地 JSON 数据目录。
 
+## 环境要求
+
+- Node.js `22.19.0` 或更高的兼容版本（推荐使用 `.nvmrc` 中的版本）
+- npm `10` 或更高版本
+- 完整功能需要先启动 `NekoProjectBackend`
+
 ## 页面
 
 - `/`：项目站首页
@@ -26,21 +32,38 @@
 - `/admin/manage`：管理员控制台
 - `/admin/manage/projects`、`/admin/manage/ideas`：管理员列表和详情页
 
-## 本地运行
+## 首次本地运行
 
-先安装依赖：
+先在后端仓库运行 Docker 开发环境：
 
 ```powershell
-npm install
+docker compose up --build -d
 ```
 
-开发服务器：
+后端就绪后，在本仓库运行：
 
 ```powershell
+npm ci
 npm run dev
 ```
 
-默认地址为 `http://localhost:3000`。API 地址由 `NUXT_PUBLIC_API_BASE` 设置；本地联调时可临时设置为本地后端的 `/api` 地址，静态部署时必须使用浏览器可访问的线上后端地址，例如：
+打开 `http://localhost:3000`。开发模式默认连接 `http://127.0.0.1:8080/api`。
+
+如果不使用 Docker，请先按后端仓库 README 准备 JDK 25、PostgreSQL、Redis 和 `.env`。只需安装或更新依赖时使用：
+
+```powershell
+npm ci
+```
+
+依赖版本需要主动升级时才运行 `npm install`，并同时提交更新后的 `package-lock.json`。
+
+自定义后端地址时复制 `.env.example` 为 `.env`，再修改 `NUXT_PUBLIC_API_BASE`：
+
+```powershell
+Copy-Item .env.example .env
+```
+
+静态部署时必须使用浏览器可访问的线上后端地址，例如：
 
 ```text
 NUXT_PUBLIC_API_BASE=https://api.project.doh.ink/api
