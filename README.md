@@ -10,13 +10,13 @@
 - Tailwind CSS
 - Naive UI
 
-前端只负责页面和后端 API 调用，项目数据、审核状态、账号和文件均由 `NekoProjectBackend` 提供，不使用本地 JSON 数据目录。
+前端只负责页面和后端 API 调用，项目数据、审核状态、账号和文件均由 [`nekoBackend`](https://github.com/DUT-Craft/nekoBackend) 提供，不使用本地 JSON 数据目录。
 
 ## 环境要求
 
 - Node.js `22.19.0` 或更高的兼容版本（推荐使用 `.nvmrc` 中的版本）
 - npm `10` 或更高版本
-- 完整功能需要先启动 `NekoProjectBackend`
+- 完整功能需要先启动 [`nekoBackend`](https://github.com/DUT-Craft/nekoBackend)
 
 ## 页面
 
