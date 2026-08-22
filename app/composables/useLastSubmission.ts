@@ -35,9 +35,20 @@ export const useLastSubmission = () => {
       const raw = sessionStorage.getItem(STORAGE_KEY);
       if (raw) {
         try {
-          const parsed = JSON.parse(raw) as ProjectSubmissionRecord;
-          pending.value = parsed;
-          return parsed;
+          const parsed = JSON.parse(raw) as Partial<ProjectSubmissionRecord> | null;
+          // 结构校验：旧版本残留或被污染的数据直接丢弃，避免成功页访问 project.id 时抛错。
+          if (
+            !parsed
+            || typeof parsed !== "object"
+            || !parsed.project
+            || typeof parsed.project.id !== "string"
+            || typeof parsed.ownerPassword !== "string"
+          ) {
+            sessionStorage.removeItem(STORAGE_KEY);
+            return null;
+          }
+          pending.value = parsed as ProjectSubmissionRecord;
+          return pending.value;
         } catch {
           // 存储被外部污染时静默丢弃，避免把脏数据带到成功页
           sessionStorage.removeItem(STORAGE_KEY);

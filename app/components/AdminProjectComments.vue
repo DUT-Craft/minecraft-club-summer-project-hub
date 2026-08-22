@@ -22,7 +22,7 @@
 
     <n-empty
       v-if="!comments.length"
-      description="暂无待审核评论，点击右上角「刷新」可重新拉取。"
+      :description="filter ? '当前筛选下暂无评论，点击右上角「刷新」可重新拉取。' : '暂无评论，点击右上角「刷新」可重新拉取。'"
     />
     <div v-else class="comment-list">
       <article
@@ -100,19 +100,27 @@ const filterOptions = [
   { label: "全部", value: "" },
 ];
 
+// 请求序号守卫：快速切换筛选时丢弃迟到的旧响应，避免旧数据覆盖新筛选结果。
+let loadSeq = 0;
+
 const load = async () => {
+  const seq = ++loadSeq;
   try {
     loading.value = true;
     const list = props.adminMode
       ? await loadProjectCommentsGlobalAdmin(props.projectId, filter.value || undefined)
       : await loadProjectCommentsAdmin(props.projectId, props.controlPassword || "", filter.value || undefined);
+    if (seq !== loadSeq) return;
     comments.value = list;
     loaded.value = true;
   } catch (error) {
+    if (seq !== loadSeq) return;
     message.error(error instanceof Error && error.message ? error.message : "加载评论列表失败");
     comments.value = [];
   } finally {
-    loading.value = false;
+    if (seq === loadSeq) {
+      loading.value = false;
+    }
   }
 };
 

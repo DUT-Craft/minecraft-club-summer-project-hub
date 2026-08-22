@@ -63,7 +63,7 @@
           <n-button v-if="item.reviewStatus !== 'deleted'" size="small" @click="openEdit(item)">编辑</n-button>
           <n-popconfirm v-if="item.reviewStatus !== 'deleted'" @positive-click="handleDelete(item)">
             <template #trigger>
-              <n-button size="small" quaternary type="error">删除</n-button>
+              <n-button size="small" quaternary type="error" :loading="deletingId === item.id">删除</n-button>
             </template>
             确定删除这条动态吗？删除后将不再公开展示。
           </n-popconfirm>
@@ -164,6 +164,8 @@ const updates = ref<ProjectUpdate[]>([]);
 const loading = ref(false);
 const loaded = ref(false);
 const moderatingId = ref<string | null>(null);
+// deletingId 标记当前正在删除的动态，给删除按钮置 loading 并拦截重复点击。
+const deletingId = ref<string | null>(null);
 // 默认拉全部，让项目方一眼看到刚发布的 PENDING 与已公开的 APPROVED
 const filter = ref<string>("");
 
@@ -175,19 +177,27 @@ const filterOptions = [
   { label: "已删除", value: "DELETED" },
 ];
 
+// 请求序号守卫：快速切换筛选时丢弃迟到的旧响应，避免旧数据覆盖新筛选结果。
+let loadSeq = 0;
+
 const load = async () => {
+  const seq = ++loadSeq;
   try {
     loading.value = true;
     const list = props.adminMode
       ? await loadProjectUpdatesGlobalAdmin(props.projectId, filter.value || undefined)
       : await loadProjectUpdatesAdmin(props.projectId, props.controlPassword || "", filter.value || undefined);
+    if (seq !== loadSeq) return;
     updates.value = list;
     loaded.value = true;
   } catch (error) {
+    if (seq !== loadSeq) return;
     message.error(error instanceof Error && error.message ? error.message : "加载动态列表失败");
     updates.value = [];
   } finally {
-    loading.value = false;
+    if (seq === loadSeq) {
+      loading.value = false;
+    }
   }
 };
 
@@ -285,8 +295,11 @@ const handleSubmit = async () => {
   }
 };
 
+// deletingId 防止确认框双击重复发送删除请求。
 const handleDelete = async (item: ProjectUpdate) => {
+  if (item.id === deletingId.value) return;
   try {
+    deletingId.value = item.id;
     if (props.adminMode) {
       await deleteProjectUpdateGlobalAdmin(props.projectId, item.id);
     } else {
@@ -296,6 +309,8 @@ const handleDelete = async (item: ProjectUpdate) => {
     await load();
   } catch (error) {
     message.error(error instanceof Error && error.message ? error.message : "删除失败，请稍后再试");
+  } finally {
+    deletingId.value = null;
   }
 };
 

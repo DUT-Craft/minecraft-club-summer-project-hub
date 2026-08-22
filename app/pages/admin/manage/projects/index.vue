@@ -158,7 +158,11 @@ onMounted(async () => {
     navigateTo("/admin");
     return;
   }
-  if (!isSuperAdmin.value) filter.value = "";
+  if (!isSuperAdmin.value) {
+    // 非 SUPER_ADMIN 默认看全部：赋值触发下方 watch 自动拉取一次，不再手动调用避免双重请求。
+    filter.value = "";
+    return;
+  }
   await load();
 });
 
@@ -170,15 +174,24 @@ watch(filter, () => {
   }
 });
 
+// 请求序号守卫：快速切换筛选时丢弃迟到的旧响应，避免旧数据覆盖新筛选结果。
+let loadSeq = 0;
+
 const load = async () => {
+  const seq = ++loadSeq;
   try {
     loadingList.value = true;
-    projects.value = await listProjectsAdmin(filter.value || undefined);
+    const items = await listProjectsAdmin(filter.value || undefined);
+    if (seq !== loadSeq) return;
+    projects.value = items;
   } catch (error) {
+    if (seq !== loadSeq) return;
     message.error(error instanceof Error && error.message ? error.message : "加载项目列表失败");
     projects.value = [];
   } finally {
-    loadingList.value = false;
+    if (seq === loadSeq) {
+      loadingList.value = false;
+    }
   }
 };
 

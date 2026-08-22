@@ -38,9 +38,20 @@ export const useOwnerSession = () => {
       const raw = sessionStorage.getItem(STORAGE_KEY);
       if (raw) {
         try {
-          const parsed = JSON.parse(raw) as OwnerSession;
-          pending.value = parsed;
-          return parsed;
+          const parsed = JSON.parse(raw) as Partial<OwnerSession> | null;
+          // 结构校验：旧版本残留或被污染的数据直接丢弃，避免管理页访问 project.id 时抛错导致整页打不开。
+          if (
+            !parsed
+            || typeof parsed !== "object"
+            || !parsed.project
+            || typeof parsed.project.id !== "string"
+            || typeof parsed.controlPassword !== "string"
+          ) {
+            sessionStorage.removeItem(STORAGE_KEY);
+            return null;
+          }
+          pending.value = parsed as OwnerSession;
+          return pending.value;
         } catch {
           // 存储被外部污染时静默丢弃，避免把脏数据带到管理页
           sessionStorage.removeItem(STORAGE_KEY);

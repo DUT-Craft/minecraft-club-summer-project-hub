@@ -141,21 +141,29 @@ const filterOptions = [
   { label: "全部", value: "" },
 ];
 
+// 请求序号守卫：快速切换筛选时丢弃迟到的旧响应，避免旧数据覆盖新筛选结果。
+let loadSeq = 0;
+
 const load = async () => {
+  const seq = ++loadSeq;
   try {
     loading.value = true;
     const items = props.adminMode
       ? await loadJoinApplicationsGlobalAdmin(props.projectId, filter.value || undefined)
       : await loadJoinApplications(props.projectId, props.controlPassword || "", filter.value || undefined);
+    if (seq !== loadSeq) return;
     applications.value = [...items].sort(
       (left, right) => applicationCreatedAt(right) - applicationCreatedAt(left),
     );
     loaded.value = true;
   } catch (error) {
+    if (seq !== loadSeq) return;
     applications.value = [];
     message.error(error instanceof Error && error.message ? error.message : "加载加入申请失败");
   } finally {
-    loading.value = false;
+    if (seq === loadSeq) {
+      loading.value = false;
+    }
   }
 };
 

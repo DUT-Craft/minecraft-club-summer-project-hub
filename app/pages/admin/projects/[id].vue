@@ -221,8 +221,10 @@
               <n-select
                 v-model:value="editForm.status"
                 :options="statusOptions"
+                :disabled="statusLocked"
                 placeholder="选择当前运营状态"
               />
+              <span v-if="statusLocked" class="status-lock-hint">项目处于审核状态，由管理员处理，本次保存不会修改状态</span>
             </n-form-item>
 
             <div class="edit-grid">
@@ -462,6 +464,13 @@ const statusOptions = OPERATIONAL_STATUSES.map((value) => ({
   value,
 }));
 
+// 项目处于审核类状态（待审/被拒/已删除）时锁定状态下拉且不发送 status：
+// 这些状态由管理员侧推进，否则负责人一次"保存修改"就会把被拒项目悄悄改回筹备中并进入公开列表。
+const statusLocked = computed(() => {
+  const status = session.value?.project.status?.toUpperCase();
+  return !status || !OPERATIONAL_STATUSES.includes(status as (typeof OPERATIONAL_STATUSES)[number]);
+});
+
 const addNeed = () => {
   editForm.recruitmentNeeds.push({ skill: "", count: 1, work: "" });
 };
@@ -476,7 +485,7 @@ const openEditModal = () => {
   editForm.type = project.type ?? "";
   editForm.status = project.status && OPERATIONAL_STATUSES.includes(project.status.toUpperCase() as (typeof OPERATIONAL_STATUSES)[number])
     ? project.status.toUpperCase()
-    : "PREPARING";
+    : "";
   editForm.introduction = project.summary ?? "";
   editForm.description = project.description ?? "";
   editForm.ownerName = project.ownerName ?? "";
@@ -524,10 +533,11 @@ const handleEditSubmit = async () => {
   }
   try {
     submittingEdit.value = true;
-    const updated = await updateProjectApi(current.project.id, current.controlPassword, {
-      title: editForm.title.trim(),
-      type: editForm.type.trim(),
-      status: editForm.status,
+      const updated = await updateProjectApi(current.project.id, current.controlPassword, {
+        title: editForm.title.trim(),
+        type: editForm.type.trim(),
+        // 审核类状态下不发送 status（空值字段后端不修改），避免绕过管理员审核。
+        status: statusLocked.value ? undefined : editForm.status,
       introduction: editForm.introduction.trim(),
       description: editForm.description,
       ownerName: editForm.ownerName.trim(),
@@ -619,6 +629,13 @@ const handleChangePassword = async () => {
 </script>
 
 <style scoped>
+.status-lock-hint {
+  display: block;
+  margin-top: 4px;
+  font-size: 12px;
+  color: #9a6b1f;
+}
+
 .mc-page {
   min-height: 100dvh;
   padding-bottom: 42px;

@@ -141,15 +141,24 @@ watch(filter, () => {
   }
 });
 
+// 请求序号守卫：快速切换筛选时丢弃迟到的旧响应，避免旧数据覆盖新筛选结果。
+let loadSeq = 0;
+
 const load = async () => {
+  const seq = ++loadSeq;
   try {
     loadingList.value = true;
-    ideas.value = await listIdeasAdmin(filter.value || undefined);
+    const items = await listIdeasAdmin(filter.value || undefined);
+    if (seq !== loadSeq) return;
+    ideas.value = items;
   } catch (error) {
+    if (seq !== loadSeq) return;
     message.error(error instanceof Error && error.message ? error.message : "加载想法列表失败");
     ideas.value = [];
   } finally {
-    loadingList.value = false;
+    if (seq === loadSeq) {
+      loadingList.value = false;
+    }
   }
 };
 
