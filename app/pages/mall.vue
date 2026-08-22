@@ -29,7 +29,11 @@
         <n-select v-model:value="skillFilter" :options="skillSelectOptions" />
       </section>
 
-      <section v-if="!publicDataError && filteredProjects.length" class="project-grid">
+      <section v-if="!publicDataError && loading" class="loading-state">
+        <n-spin size="large" />
+      </section>
+
+      <section v-else-if="!publicDataError && filteredProjects.length" class="project-grid">
         <ProjectHubCard v-for="project in filteredProjects" :key="project.id" :project="project" />
       </section>
 
@@ -60,6 +64,8 @@ definePageMeta({
 const { loadPublicProjectCatalog } = useProjectHubApi();
 const projects = ref<Project[]>([]);
 const publicDataError = ref("");
+// 加载中标志：避免数据未返回时闪现“暂时没有匹配的公开项目”空态误导用户。
+const loading = ref(true);
 
 const keyword = ref("");
 const typeFilter = ref("");
@@ -68,10 +74,13 @@ const skillFilter = ref("");
 
 const loadProjects = async () => {
   publicDataError.value = "";
+  loading.value = true;
   try {
     projects.value = await loadPublicProjectCatalog();
   } catch (error) {
     publicDataError.value = getHttpErrorMessage(error, "公开项目加载失败，请稍后重试");
+  } finally {
+    loading.value = false;
   }
 };
 
@@ -144,9 +153,16 @@ const { themeOverrides } = useMinecraftTheme();
 .filters,
 .project-grid,
 .empty-space,
-.data-alert {
+.data-alert,
+.loading-state {
   width: min(1180px, calc(100% - 28px));
   margin: 22px auto 0;
+}
+
+.loading-state {
+  display: grid;
+  place-items: center;
+  padding: 80px 0;
 }
 
 /* 把 Naive UI 卡片包成 Minecraft 风格的木边面板 */

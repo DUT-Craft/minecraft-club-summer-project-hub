@@ -18,6 +18,26 @@ const PAGED_LIST_SIZE = 100;
 const MAX_PAGED_REQUESTS = 1000;
 type HttpGetOptions = Omit<HttpRequestOptions<Record<string, unknown>>, "method" | "payloadMode" | "params" | "body">;
 
+const normalizeAdminRole = (value: unknown): AdminRole | null => {
+  if (typeof value !== "string") return null;
+  const role = value.trim().toUpperCase().replace(/^ROLE_/, "");
+  if (role === "SUPER_ADMIN" || role === "ADMIN") return "SUPER_ADMIN";
+  if (role === "PROJECT_MANAGER") return "PROJECT_MANAGER";
+  return null;
+};
+
+const resolveAdminRole = (profile: { role?: unknown; authorities?: unknown }): AdminRole | null => {
+  const explicitRole = normalizeAdminRole(profile.role);
+  if (explicitRole) return explicitRole;
+
+  if (!Array.isArray(profile.authorities)) return null;
+  for (const authority of profile.authorities) {
+    const role = normalizeAdminRole(authority);
+    if (role) return role;
+  }
+  return null;
+};
+
 const expectArray = <T>(value: unknown, label: string): T[] => {
   if (!Array.isArray(value)) {
     throw new Error(`${label}响应格式错误：应返回数组`);
@@ -921,16 +941,17 @@ export const useProjectHubApi = () => {
       ).trim();
       if (!token) throw new Error("登录响应中未包含访问令牌");
       const authorization = /^bearer\s+/i.test(token) ? token : `Bearer ${token}`;
-      const profile = await get<{ username?: string; role?: string }>("/auth/me", undefined, {
+      const profile = await get<{ username?: string; role?: unknown; authorities?: unknown }>("/auth/me", undefined, {
         headers: { Authorization: authorization },
       });
-      if (profile.role !== "SUPER_ADMIN" && profile.role !== "PROJECT_MANAGER") {
+      const role = resolveAdminRole(profile);
+      if (!role) {
         throw new Error("账号角色无效，请联系总管理员");
       }
       return {
         token,
         username: profile.username?.trim() || username,
-        role: profile.role,
+        role,
       };
     },
     adminLogout: async (): Promise<void> => {

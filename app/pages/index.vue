@@ -46,7 +46,8 @@
 
             <div class="stats-grid">
               <n-card v-for="stat in stats" :key="stat.label" class="stat" size="small">
-                <n-statistic :label="stat.label" :value="stat.value" />
+                <n-skeleton v-if="loadingStats" height="28px" width="72px" :sharp="false" />
+                <n-statistic v-else :label="stat.label" :value="stat.value" />
               </n-card>
             </div>
           </section>
@@ -56,8 +57,9 @@
               <n-image
                 preview-disabled
                 class="hero-image"
-                src="/assets/catgirl-concepts/catgirl-sky-island.png"
+                src="/assets/catgirl-concepts/catgirl-sky-island.webp"
                 alt="像素方块风格的猫娘社成员在空岛基地整理项目计划"
+                :img-props="{ loading: 'eager', decoding: 'async' }"
               />
               <figcaption>
                 空岛基地已开工 · 暑假共创招募中
@@ -84,10 +86,11 @@
               :key="entry.to"
               :to="entry.to"
               class="portal-card-link"
+              no-prefetch
             >
               <n-card class="portal-card" size="small" :content-style="'padding: 0;'">
                 <span class="portal-image">
-                  <n-image preview-disabled :src="entry.image" :alt="entry.title" />
+                  <img :src="entry.image" :alt="entry.title" loading="lazy" decoding="async">
                   <n-tag class="portal-kicker" type="warning" size="small">{{ entry.kicker }}</n-tag>
                 </span>
                 <span class="portal-body">
@@ -105,12 +108,13 @@
           </section>
 
           <section class="future-panel">
-            <n-image
-              preview-disabled
+            <img
               class="future-image"
-              src="/assets/catgirl-concepts/catgirl-cave-adventure.png"
+              src="/assets/catgirl-concepts/catgirl-cave-adventure.webp"
               alt="像素方块风格的猫娘社成员在洞穴中探索矿物和新路线"
-            />
+              loading="lazy"
+              decoding="async"
+            >
             <div class="future-overlay" />
             <div class="future-copy">
               <n-tag class="future-chip" type="warning" size="small">
@@ -155,6 +159,8 @@ const approvedProjects = ref<Project[]>([]);
 const approvedProjectCount = ref(0);
 const approvedIdeaCount = ref(0);
 const publicDataError = ref("");
+// 统计卡加载中标志：避免数据未返回时闪现“暂无公开项目”误导文案。
+const loadingStats = ref(true);
 
 // 首页入口按钮：label 与路由集中维护，避免模板里散落多个 navigateTo
 const heroActions = [
@@ -167,7 +173,7 @@ const heroActions = [
 const portalEntries = [
   {
     to: "/mall",
-    image: "/assets/catgirl-concepts/catgirl-farm-base.png",
+    image: "/assets/catgirl-concepts/catgirl-farm-base.webp",
     kicker: "全部公开项目",
     title: "浏览正在招人的项目",
     text: "看项目介绍、招工需求、动态和公开评论，找到合适的项目后直接申请加入。",
@@ -175,7 +181,7 @@ const portalEntries = [
   },
   {
     to: "/submit",
-    image: "/assets/catgirl-concepts/catgirl-survival-plaza.png",
+    image: "/assets/catgirl-concepts/catgirl-survival-plaza.webp",
     kicker: "项目投稿",
     title: "把你的暑假计划挂出来",
     text: "把项目标题、介绍和招工需求写清楚，后台处理后就会按筹备、招募或制作状态展示。",
@@ -183,7 +189,7 @@ const portalEntries = [
   },
   {
     to: "/ideas",
-    image: "/assets/catgirl-concepts/catgirl-campfire-planning.png",
+    image: "/assets/catgirl-concepts/catgirl-campfire-planning.webp",
     kicker: "灵感收集",
     title: "围着营火讨论新玩法",
     text: "还没形成项目也没关系，先把玩法点子放到想法墙，等人一起完善。",
@@ -193,6 +199,7 @@ const portalEntries = [
 
 const loadPublicData = async () => {
   publicDataError.value = "";
+  loadingStats.value = true;
   try {
     const [projects, ideaCount] = await Promise.all([
       loadPublicProjects(),
@@ -206,6 +213,8 @@ const loadPublicData = async () => {
     approvedProjectCount.value = 0;
     approvedIdeaCount.value = 0;
     publicDataError.value = getHttpErrorMessage(error, "公开数据加载失败，请稍后重试");
+  } finally {
+    loadingStats.value = false;
   }
 };
 
@@ -456,8 +465,7 @@ h1 {
   background: #fff8df;
 }
 
-.portal-image :deep(.n-image),
-.portal-image :deep(img) {
+.portal-image img {
   width: 100%;
   height: 100%;
   display: block;
@@ -465,7 +473,7 @@ h1 {
   transition: transform 300ms ease;
 }
 
-.portal-card-link:hover .portal-image :deep(img) {
+.portal-card-link:hover .portal-image img {
   transform: scale(1.03);
 }
 

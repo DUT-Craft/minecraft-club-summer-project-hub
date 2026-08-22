@@ -210,8 +210,8 @@ const switchMode = (next: LoginMode) => {
   mode.value = next;
 };
 
-// 管理员登录后把 access token 写入当前标签页的 sessionStorage；refresh token 由后端 HttpOnly Cookie 管理。
-// useHttp 后续自动携带 Bearer，并在访问令牌过期时尝试刷新。
+// 管理员登录后把 access token 写入当前标签页的 sessionStorage；
+// useHttp 后续自动携带 Bearer，并在令牌过期时携带旧 token 调 /auth/refresh 自动续期。
 const handleAdminLogin = async () => {
   try {
     await adminFormRef.value?.validate();

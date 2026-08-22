@@ -104,6 +104,18 @@
               <n-input v-model:value="projectForm.ownerPassword" type="password" placeholder="以后项目发起者后台使用" />
             </n-form-item>
 
+            <n-form-item label="确认管理密码" path="ownerPasswordConfirm">
+              <n-input
+                v-model:value="projectForm.ownerPasswordConfirm"
+                type="password"
+                placeholder="再输一遍，避免手误导致无法管理项目"
+              />
+            </n-form-item>
+
+            <n-alert :bordered="false" type="warning" class="password-note">
+              管理密码丢失后将无法自助找回（只能联系总管理员处理），请务必记牢。
+            </n-alert>
+
             <n-button type="primary" attr-type="submit" :loading="submitting">
               {{ submitting ? "提交中..." : "提交项目，等待处理" }}
             </n-button>
@@ -194,6 +206,7 @@ const projectForm = reactive({
   description: "",
   publicContact: "",
   ownerPassword: "",
+  ownerPasswordConfirm: "",
   progress: 0,
   recruitmentNeeds: [newNeed()],
 });
@@ -220,6 +233,14 @@ const projectRules: FormRules = {
     { required: true, message: "请填写管理密码", trigger: ["blur", "input"] },
     {
       validator: (_rule: unknown, value: string) => validateProjectControlPassword(value) ?? true,
+      trigger: ["blur", "input"],
+    },
+  ],
+  ownerPasswordConfirm: [
+    { required: true, message: "请再次填写管理密码", trigger: ["blur", "input"] },
+    {
+      validator: (_rule: unknown, value: string) =>
+        value === projectForm.ownerPassword ? true : new Error("两次输入的管理密码不一致"),
       trigger: ["blur", "input"],
     },
   ],
@@ -261,11 +282,13 @@ const resetProject = () => {
     description: "",
     publicContact: "",
     ownerPassword: "",
+    ownerPasswordConfirm: "",
     progress: 0,
     recruitmentNeeds: [newNeed()],
   });
   coverFile.value = null;
   releaseCoverPreview();
+  clearProjectDraft();
 };
 
 const selectCover = ({ file, onFinish, onError }: UploadCustomRequestOptions) => {
@@ -298,6 +321,126 @@ const parseTags = (text: string): string[] =>
     .split(/[,，]/)
     .map((tag) => tag.trim())
     .filter(Boolean);
+
+// ---------- 草稿自动保存（S-A01）：误刷新/误关标签页不丢长文本 ----------
+// 只在客户端启用；密码类字段不落草稿；localStorage 中最多保留 24 小时，提交成功后清除。
+const PROJECT_DRAFT_KEY = "submit-project-draft";
+const DRAFT_SAVE_DEBOUNCE_MS = 600;
+let draftTimer: ReturnType<typeof setTimeout> | undefined;
+
+const isDraftWorthSaving = () =>
+  Boolean(
+    projectForm.title.trim()
+    || projectForm.description.trim()
+    || projectForm.introduction.trim()
+    || projectForm.recruitmentNeeds.some((need) => need.skill.trim()),
+  );
+
+const persistProjectDraft = () => {
+  if (typeof window === "undefined") return;
+  if (!isDraftWorthSaving()) {
+    clearProjectDraft();
+    return;
+  }
+  const draft = {
+    title: projectForm.title,
+    type: projectForm.type,
+    tagsText: projectForm.tagsText,
+    introduction: projectForm.introduction,
+    ownerName: projectForm.ownerName,
+    ownerMinecraftId: projectForm.ownerMinecraftId,
+    description: projectForm.description,
+    publicContact: projectForm.publicContact,
+    progress: projectForm.progress,
+    recruitmentNeeds: projectForm.recruitmentNeeds.map(({ skill, count, work }) => ({ skill, count, work })),
+    savedAt: new Date().toISOString(),
+  };
+  try {
+    window.localStorage.setItem(PROJECT_DRAFT_KEY, JSON.stringify(draft));
+  } catch {
+    // 存储不可用（隐私模式/配额满）时静默放弃，不影响主流程。
+  }
+};
+
+const clearProjectDraft = () => {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.removeItem(PROJECT_DRAFT_KEY);
+  } catch {
+    // 存储不可用时不影响提交/重置主流程。
+  }
+};
+
+const scheduleProjectDraft = () => {
+  if (draftTimer) clearTimeout(draftTimer);
+  draftTimer = setTimeout(persistProjectDraft, DRAFT_SAVE_DEBOUNCE_MS);
+};
+
+const restoreProjectDraft = () => {
+  if (typeof window === "undefined") return;
+  let raw: string | null = null;
+  try {
+    raw = window.localStorage.getItem(PROJECT_DRAFT_KEY);
+  } catch {
+    return;
+  }
+  if (!raw) return;
+  try {
+    const draft = JSON.parse(raw) as Record<string, unknown>;
+    if (typeof draft.savedAt !== "string") return;
+    const savedAt = Date.parse(draft.savedAt);
+    if (!Number.isFinite(savedAt)) {
+      clearProjectDraft();
+      return;
+    }
+    // 只恢复 24 小时内的草稿，过旧的内容直接丢弃。
+    if (Date.now() - savedAt > 24 * 60 * 60 * 1000) {
+      clearProjectDraft();
+      return;
+    }
+    const restore = (key: keyof typeof projectForm) => {
+      const value = draft[key];
+      if (typeof value === "string") {
+        (projectForm as Record<string, unknown>)[key] = value;
+      }
+    };
+    restore("title");
+    restore("type");
+    restore("tagsText");
+    restore("introduction");
+    restore("ownerName");
+    restore("ownerMinecraftId");
+    restore("description");
+    restore("publicContact");
+    if (typeof draft.progress === "number") {
+      projectForm.progress = Math.min(100, Math.max(0, draft.progress));
+    }
+    if (Array.isArray(draft.recruitmentNeeds)) {
+      const needs = draft.recruitmentNeeds
+        .filter((need): need is Record<string, unknown> => Boolean(need) && typeof need === "object")
+        .slice(0, 20)
+        .map((need) => ({
+          id: String(Date.now() + Math.random()),
+          skill: typeof need.skill === "string" ? need.skill : "",
+          count: typeof need.count === "number" && need.count > 0 ? need.count : 1,
+          work: typeof need.work === "string" ? need.work : "",
+        }));
+      if (needs.length) {
+        projectForm.recruitmentNeeds = needs;
+      }
+    }
+    message.info("已恢复上次未提交的草稿（密码不保存，请重新填写）");
+  } catch {
+    clearProjectDraft();
+  }
+};
+
+watch(projectForm, scheduleProjectDraft, { deep: true });
+
+onBeforeUnmount(() => {
+  if (draftTimer) clearTimeout(draftTimer);
+  persistProjectDraft();
+});
 
 const handleSubmitProject = async () => {
   try {
@@ -387,9 +530,14 @@ onMounted(() => {
   if (route.hash === "#idea") {
     mode.value = "idea";
   }
+  restoreProjectDraft();
+  window.addEventListener("beforeunload", persistProjectDraft);
 });
 
-onBeforeUnmount(releaseCoverPreview);
+onBeforeUnmount(() => {
+  window.removeEventListener("beforeunload", persistProjectDraft);
+  releaseCoverPreview();
+});
 </script>
 
 <style scoped>
@@ -511,6 +659,10 @@ onBeforeUnmount(releaseCoverPreview);
   object-fit: cover;
   border: 2px solid #5a3a21;
   border-radius: 8px;
+}
+
+.password-note {
+  margin: 0;
 }
 
 @media (width <= 760px) {

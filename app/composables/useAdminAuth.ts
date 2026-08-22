@@ -2,7 +2,8 @@
 // 管理员用账号密码登录拿到 token，可管理全部项目 / 想法，没有单项目限制。
 //
 // access token 只保存在当前标签页的 sessionStorage，useHttp 按请求读取并写入 Bearer 头。
-// 后端刷新令牌使用 HttpOnly Cookie；不再把 access token 长期写进 localStorage 或 JS Cookie。
+// 续期方式：useHttp 在 401 时携带当前 token 调 POST /auth/refresh 换新（后端校验
+// Redis 会话白名单，登出/改密后旧 token 立即失效）；不再把 access token 写进 localStorage 或 JS Cookie。
 export type AdminRole = "SUPER_ADMIN" | "PROJECT_MANAGER";
 
 export interface AdminSession {

@@ -119,10 +119,17 @@ export const useHttp = () => {
     const refreshAdminAccessToken = (): Promise<string> => {
         if (!refreshPromise) {
             refreshPromise = (async () => {
+                // 后端 /auth/refresh 从 Authorization 头或 body.accessToken 读取旧令牌；
+                // 这里显式携带当前管理员令牌，换取新令牌（B-02 修复：此前既没带头也没带 body，
+                // 后端只能拿到空令牌直接 401，导致续期永远失败）。
+                const currentToken = readAdminAccessToken();
                 const response = assertSuccessfulResponse(
                     await http<ApiResult<Record<string, unknown>>>("/auth/refresh", {
                         method: "POST",
-                        headers: {Accept: "application/json"},
+                        headers: {
+                            Accept: "application/json",
+                            ...(currentToken ? { Authorization: normalizeAuthorization(currentToken) } : {}),
+                        },
                         credentials: "include",
                     }),
                 );
@@ -183,6 +190,8 @@ export const useHttp = () => {
         try {
             return await performRequest(requestHeaders);
         } catch (error) {
+            // 仅当本次请求使用了托管令牌（而非调用方显式传入的 Authorization）且发生在客户端时，
+            // 才尝试"换最新令牌重试 → 触发刷新"的恢复链路。
             if (getHttpErrorStatus(error) !== 401 || !managedToken || typeof window === "undefined") {
                 throw error;
             }

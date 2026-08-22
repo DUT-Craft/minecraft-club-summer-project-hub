@@ -25,7 +25,11 @@
         <n-button size="small" @click="loadIdeas">重新加载</n-button>
       </n-alert>
 
-      <div v-if="!publicDataError && ideas.length" class="idea-grid">
+      <div v-if="!publicDataError && loading" class="loading-state">
+        <n-spin size="large" />
+      </div>
+
+      <div v-else-if="!publicDataError && ideas.length" class="idea-grid">
         <n-card v-for="idea in ideas" :key="idea.id" class="idea-card" :bordered="false">
           <span class="idea-date">{{ formatDate(idea.createdAt) }}</span>
           <h2 class="idea-title">{{ idea.title }}</h2>
@@ -66,9 +70,12 @@ const { loadPublicIdeas, loadApprovedIdeaCount } = useProjectHubApi();
 const ideas = ref<Idea[]>([]);
 const approvedIdeaCount = ref(0);
 const publicDataError = ref("");
+// 加载中标志：避免数据未返回时闪现“想法墙还没有公开内容”空态。
+const loading = ref(true);
 
 const loadIdeas = async () => {
   publicDataError.value = "";
+  loading.value = true;
   try {
     const [list, count] = await Promise.all([
       loadPublicIdeas(),
@@ -78,6 +85,8 @@ const loadIdeas = async () => {
     approvedIdeaCount.value = count;
   } catch (error) {
     publicDataError.value = getHttpErrorMessage(error, "公开想法加载失败，请稍后重试");
+  } finally {
+    loading.value = false;
   }
 };
 
@@ -105,9 +114,16 @@ const formatDate = (value: string) => value ? new Date(value).toLocaleDateString
 .page-head,
 .idea-grid,
 .empty-space,
-.data-alert {
+.data-alert,
+.loading-state {
   width: min(1180px, calc(100% - 28px));
   margin: 22px auto 0;
+}
+
+.loading-state {
+  display: grid;
+  place-items: center;
+  padding: 80px 0;
 }
 
 /* 把 Naive UI 卡片包成 Minecraft 风格的木边面板 */
